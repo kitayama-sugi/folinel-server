@@ -1,0 +1,110 @@
+import { closeSync, openSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { sql } from 'drizzle-orm';
+import { migrate } from 'drizzle-orm/libsql/migrator';
+import { readMigrationFiles } from 'drizzle-orm/migrator';
+import {
+  openSqliteDatabase,
+  requireSqlitePath,
+  type SqliteTransaction,
+} from './client';
+
+const migrationsFolder = fileURLToPath(
+  new URL('../../../drizzle-sqlite/', import.meta.url),
+);
+
+// 只用于用户确认的全新 SQLite；拒绝打开或覆盖已有数据库。
+export async function initializeSqliteDatabase(path: string) {
+  requireSqlitePath(path);
+  try {
+    closeSync(openSync(path, 'wx', 0o600));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST')
+      throw new Error('SQLite 文件已存在，拒绝覆盖或重新初始化。');
+    throw new Error('无法创建 SQLite 文件，请检查目录是否存在及写入权限。');
+  }
+  const database = await openSqliteDatabase(path);
+  try {
+    await migrate(database.db, { migrationsFolder });
+    if ((await database.client.execute('PRAGMA foreign_key_check')).rows.length)
+      throw new Error('SQLite 外键检查失败。');
+  } finally {
+    database.close();
+  }
+}
+
+const baselineTables = [
+  'user',
+  'session',
+  'account',
+  'verification',
+  'blocked_email_domain',
+  'login_device',
+  'membership',
+  'membership_point_grant',
+  'redemption_code',
+  'audit_event',
+  'sync_notification_state',
+];
+
+async function verifyHistory(tx: SqliteTransaction, allowUpgrade: boolean) {
+  const expected = readMigrationFiles({ migrationsFolder });
+  const recorded = await tx.all<{ hash: string; created_at: number }>(
+    sql`select hash, created_at from __drizzle_migrations order by created_at`,
+  );
+  // 当前已发布的 SQLite 业务库起点为 0003。显式升级也验证完整前缀。
+  if (
+    recorded.length < 4 ||
+    recorded.length > expected.length ||
+    (!allowUpgrade && recorded.length !== expected.length) ||
+    recorded.some(
+      (row, i) =>
+        row.hash !== expected[i]?.hash ||
+        Number(row.created_at) !== expected[i]?.folderMillis,
+    )
+  )
+    throw new Error('SQLite 迁移记录不符合当前版本。');
+  const tables =
+    recorded.length >= 5
+      ? [...baselineTables, 'library_folder']
+      : baselineTables;
+  if (recorded.length >= 6)
+    tables.push(
+      'library_annotation',
+      'library_body',
+      'library_change',
+      'library_entry',
+      'library_entry_tag',
+      'library_position',
+      'library_receipt',
+      'library_tag',
+    );
+  for (const table of tables)
+    await tx.all(sql`select * from ${sql.identifier(table)} limit 0`);
+  if ((await tx.all(sql`pragma foreign_key_check`)).length)
+    throw new Error('SQLite 外键检查失败。');
+  return recorded.length < expected.length;
+}
+
+// 启动仅读取迁移记录。升级已有文件需要显式执行维护命令。
+export async function assertSqliteSchemaCurrent(
+  database: import('./runtime').Database,
+) {
+  await database.transaction((tx) => verifyHistory(tx, false));
+}
+
+export async function upgradeSqliteDatabase(path: string) {
+  const database = await openSqliteDatabase(path);
+  try {
+    const pending = await database.db.transaction((tx) =>
+      verifyHistory(tx, true),
+    );
+    if (pending) {
+      await migrate(database.db, { migrationsFolder });
+      await assertSqliteSchemaCurrent(database.db);
+    }
+    return pending;
+  } finally {
+    database.close();
+  }
+}

@@ -1,0 +1,138 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { sql } from 'drizzle-orm';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  assertSqliteSchemaCurrent,
+  initializeSqliteDatabase,
+  upgradeSqliteDatabase,
+} from '../src/db/sqlite/migrate';
+import { openSqliteStore } from '../src/db/sqlite/store';
+
+let directory: string;
+let store: Awaited<ReturnType<typeof openSqliteStore>>;
+beforeEach(async () => {
+  directory = mkdtempSync(join(tmpdir(), 'folinel-sqlite-startup-test-'));
+  const path = join(directory, 'api.sqlite');
+  await initializeSqliteDatabase(path);
+  store = await openSqliteStore(path);
+});
+afterEach(async () => {
+  await store.close();
+  rmSync(directory, { recursive: true, force: true });
+});
+describe('SQLite 启动版本检查只读且不自动迁移', () => {
+  it('完整新库通过检查，不创建用户或会话', async () => {
+    await assertSqliteSchemaCurrent(store);
+    expect(
+      await store.transaction((tx) => tx.all(sql`select * from user`)),
+    ).toEqual([]);
+  });
+  it.each([
+    'delete from __drizzle_migrations where created_at=(select max(created_at) from __drizzle_migrations)',
+    "update __drizzle_migrations set hash='wrong'",
+    'drop table sync_notification_state',
+  ])('不完整结构明确拒绝：%s', async (statement) => {
+    await store.transaction(async (tx) => {
+      await tx.run(sql.raw(statement));
+    });
+    await expect(assertSqliteSchemaCurrent(store)).rejects.toBeDefined();
+  });
+  it('空文件拒绝，不由检查函数建表', async () => {
+    await store.close();
+    const path = join(directory, 'empty.sqlite');
+    writeFileSync(path, '');
+    store = await openSqliteStore(path);
+    await expect(assertSqliteSchemaCurrent(store)).rejects.toBeDefined();
+    expect(
+      await store.transaction((tx) =>
+        tx.all(sql`select name from sqlite_schema where type='table'`),
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe('已有 SQLite 文件显式应用文件夹迁移', () => {
+  it('保留原记录，支持重复运行，启动校验不会提前升级', async () => {
+    const path = join(directory, 'api.sqlite');
+    await store.transaction(async (tx) => {
+      await tx.run(
+        sql`insert into blocked_email_domain(domain) values ('preserved.test')`,
+      );
+      for (const table of [
+        'library_annotation',
+        'library_body',
+        'library_change',
+        'library_entry_tag',
+        'library_position',
+        'library_receipt',
+        'library_entry',
+        'library_tag',
+        'library_folder',
+      ])
+        await tx.run(sql`drop table ${sql.identifier(table)}`);
+      await tx.run(
+        sql`delete from __drizzle_migrations where created_at in (select created_at from __drizzle_migrations order by created_at desc limit 2)`,
+      );
+    });
+    await expect(assertSqliteSchemaCurrent(store)).rejects.toThrow();
+    expect(await upgradeSqliteDatabase(path)).toBe(true);
+    expect(await upgradeSqliteDatabase(path)).toBe(false);
+    await assertSqliteSchemaCurrent(store);
+    expect(
+      await store.transaction((tx) =>
+        tx.all(
+          sql`select domain from blocked_email_domain where domain='preserved.test'`,
+        ),
+      ),
+    ).toEqual([{ domain: 'preserved.test' }]);
+  });
+  it('拒绝来源不符的文件与缺失路径', async () => {
+    await store.transaction((tx) =>
+      tx.run(sql`update __drizzle_migrations set hash='invalid'`),
+    );
+    await expect(
+      upgradeSqliteDatabase(join(directory, 'api.sqlite')),
+    ).rejects.toThrow('迁移记录');
+    await expect(
+      upgradeSqliteDatabase(join(directory, 'missing.sqlite')),
+    ).rejects.toThrow('已存在');
+  });
+});
+
+it('从 0004 升级保留已有文件夹并为首次补拉建立记录', async () => {
+  const path = join(directory, 'api.sqlite'),
+    id = '12345678-1234-4123-8123-123456789012';
+  await store.transaction(async (tx) => {
+    for (const table of [
+      'library_annotation',
+      'library_body',
+      'library_change',
+      'library_entry_tag',
+      'library_position',
+      'library_receipt',
+      'library_entry',
+      'library_tag',
+    ])
+      await tx.run(sql`drop table ${sql.identifier(table)}`);
+    await tx.run(
+      sql`delete from __drizzle_migrations where created_at=(select max(created_at) from __drizzle_migrations)`,
+    );
+    await tx.run(
+      sql`insert into user(id,name,email) values ('upgrade','测试','upgrade@example.test')`,
+    );
+    await tx.run(
+      sql`insert into sync_notification_state(user_id,version) values ('upgrade','9007199254740993')`,
+    );
+    await tx.run(
+      sql`insert into library_folder(user_id,id,name,name_key,version) values ('upgrade',${id},'已有','已有','9007199254740993')`,
+    );
+  });
+  expect(await upgradeSqliteDatabase(path)).toBe(true);
+  expect(
+    await store.transaction((tx) =>
+      tx.all(sql`select id,cursor,resource from library_change`),
+    ),
+  ).toEqual([{ id, cursor: '0009007199254740993', resource: 'folder' }]);
+});

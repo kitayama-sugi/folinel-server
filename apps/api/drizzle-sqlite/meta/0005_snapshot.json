@@ -1,0 +1,2048 @@
+{
+  "version": "6",
+  "dialect": "sqlite",
+  "id": "1189d073-9da3-4181-9dce-989c965673f4",
+  "prevId": "e13fe877-24d5-4c96-936d-adfc90dbb161",
+  "tables": {
+    "account": {
+      "name": "account",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "provider_id": {
+          "name": "provider_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "access_token": {
+          "name": "access_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "refresh_token": {
+          "name": "refresh_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "id_token": {
+          "name": "id_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "access_token_expires_at": {
+          "name": "access_token_expires_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "refresh_token_expires_at": {
+          "name": "refresh_token_expires_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "scope": {
+          "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "password": {
+          "name": "password",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "account_userId_idx": {
+          "name": "account_userId_idx",
+          "columns": [
+            "user_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "account_user_id_user_id_fk": {
+          "name": "account_user_id_user_id_fk",
+          "tableFrom": "account",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "audit_event": {
+      "name": "audit_event",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "actor_user_id": {
+          "name": "actor_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "event_type": {
+          "name": "event_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "target": {
+          "name": "target",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "outcome": {
+          "name": "outcome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'success'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z')"
+        }
+      },
+      "indexes": {
+        "audit_event_created_id_idx": {
+          "name": "audit_event_created_id_idx",
+          "columns": [
+            "\"created_at\" desc",
+            "\"id\" desc"
+          ],
+          "isUnique": false
+        },
+        "audit_event_actor_created_id_idx": {
+          "name": "audit_event_actor_created_id_idx",
+          "columns": [
+            "actor_user_id",
+            "\"created_at\" desc",
+            "\"id\" desc"
+          ],
+          "isUnique": false
+        },
+        "audit_event_type_created_id_idx": {
+          "name": "audit_event_type_created_id_idx",
+          "columns": [
+            "event_type",
+            "\"created_at\" desc",
+            "\"id\" desc"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "audit_event_actor_user_id_user_id_fk": {
+          "name": "audit_event_actor_user_id_user_id_fk",
+          "tableFrom": "audit_event",
+          "tableTo": "user",
+          "columnsFrom": [
+            "actor_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "audit_event_id_shape": {
+          "name": "audit_event_id_shape",
+          "value": "typeof(\"audit_event\".\"id\") = 'text' and length(cast(\"audit_event\".\"id\" as blob)) = 36\n    and substr(\"audit_event\".\"id\", 9, 1) = '-' and substr(\"audit_event\".\"id\", 14, 1) = '-'\n    and substr(\"audit_event\".\"id\", 19, 1) = '-' and substr(\"audit_event\".\"id\", 24, 1) = '-'\n    and length(replace(\"audit_event\".\"id\", '-', '')) = 32\n    and replace(\"audit_event\".\"id\", '-', '') not glob '*[^0-9a-f]*'"
+        },
+        "audit_event_time_shape": {
+          "name": "audit_event_time_shape",
+          "value": "typeof(\"audit_event\".\"created_at\") = 'text'\n      and length(cast(\"audit_event\".\"created_at\" as blob)) = 27\n      and \"audit_event\".\"created_at\" glob '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9][0-9][0-9][0-9]Z'\n      and substr(\"audit_event\".\"created_at\", 1, 4) between '0001' and '9999'\n      and date(substr(\"audit_event\".\"created_at\", 1, 10), '+0 days') is substr(\"audit_event\".\"created_at\", 1, 10)\n      and substr(\"audit_event\".\"created_at\", 12, 2) between '00' and '23'\n      and substr(\"audit_event\".\"created_at\", 15, 2) between '00' and '59'\n      and substr(\"audit_event\".\"created_at\", 18, 2) between '00' and '59'"
+        }
+      }
+    },
+    "blocked_email_domain": {
+      "name": "blocked_email_domain",
+      "columns": {
+        "domain": {
+          "name": "domain",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "library_annotation": {
+      "name": "library_annotation",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "entry_id": {
+          "name": "entry_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "data": {
+          "name": "data",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "version": {
+          "name": "version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "clocks": {
+          "name": "clocks",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "library_annotation_entry": {
+          "name": "library_annotation_entry",
+          "columns": [
+            "user_id",
+            "entry_id",
+            "id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "library_annotation_user_id_user_id_fk": {
+          "name": "library_annotation_user_id_user_id_fk",
+          "tableFrom": "library_annotation",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "library_annotation_user_id_entry_id_library_entry_user_id_id_fk": {
+          "name": "library_annotation_user_id_entry_id_library_entry_user_id_id_fk",
+          "tableFrom": "library_annotation",
+          "tableTo": "library_entry",
+          "columnsFrom": [
+            "user_id",
+            "entry_id"
+          ],
+          "columnsTo": [
+            "user_id",
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "library_annotation_user_id_id_pk": {
+          "columns": [
+            "user_id",
+            "id"
+          ],
+          "name": "library_annotation_user_id_id_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "library_body": {
+      "name": "library_body",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "entry_id": {
+          "name": "entry_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "data": {
+          "name": "data",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "library_body_user_id_user_id_fk": {
+          "name": "library_body_user_id_user_id_fk",
+          "tableFrom": "library_body",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "library_body_user_id_entry_id_library_entry_user_id_id_fk": {
+          "name": "library_body_user_id_entry_id_library_entry_user_id_id_fk",
+          "tableFrom": "library_body",
+          "tableTo": "library_entry",
+          "columnsFrom": [
+            "user_id",
+            "entry_id"
+          ],
+          "columnsTo": [
+            "user_id",
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "library_body_user_id_entry_id_pk": {
+          "columns": [
+            "user_id",
+            "entry_id"
+          ],
+          "name": "library_body_user_id_entry_id_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "library_change": {
+      "name": "library_change",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "cursor": {
+          "name": "cursor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "resource": {
+          "name": "resource",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "entry_id": {
+          "name": "entry_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "deleted": {
+          "name": "deleted",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "library_change_user_id_user_id_fk": {
+          "name": "library_change_user_id_user_id_fk",
+          "tableFrom": "library_change",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "library_change_user_id_cursor_pk": {
+          "columns": [
+            "user_id",
+            "cursor"
+          ],
+          "name": "library_change_user_id_cursor_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "library_entry": {
+      "name": "library_entry",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "canonical_url": {
+          "name": "canonical_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "source_identity": {
+          "name": "source_identity",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "meta": {
+          "name": "meta",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "is_read": {
+          "name": "is_read",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
+        },
+        "is_starred": {
+          "name": "is_starred",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
+        },
+        "is_archived": {
+          "name": "is_archived",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
+        },
+        "folder_id": {
+          "name": "folder_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "saved_at": {
+          "name": "saved_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "version": {
+          "name": "version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "clocks": {
+          "name": "clocks",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "library_entry_folder": {
+          "name": "library_entry_folder",
+          "columns": [
+            "user_id",
+            "folder_id"
+          ],
+          "isUnique": false
+        },
+        "library_entry_user_id_canonical_url_unique": {
+          "name": "library_entry_user_id_canonical_url_unique",
+          "columns": [
+            "user_id",
+            "canonical_url"
+          ],
+          "isUnique": true
+        },
+        "library_entry_user_id_source_identity_unique": {
+          "name": "library_entry_user_id_source_identity_unique",
+          "columns": [
+            "user_id",
+            "source_identity"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "library_entry_user_id_user_id_fk": {
+          "name": "library_entry_user_id_user_id_fk",
+          "tableFrom": "library_entry",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "library_entry_user_id_folder_id_library_folder_user_id_id_fk": {
+          "name": "library_entry_user_id_folder_id_library_folder_user_id_id_fk",
+          "tableFrom": "library_entry",
+          "tableTo": "library_folder",
+          "columnsFrom": [
+            "user_id",
+            "folder_id"
+          ],
+          "columnsTo": [
+            "user_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "library_entry_user_id_id_pk": {
+          "columns": [
+            "user_id",
+            "id"
+          ],
+          "name": "library_entry_user_id_id_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "library_entry_tag": {
+      "name": "library_entry_tag",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "entry_id": {
+          "name": "entry_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tag_id": {
+          "name": "tag_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "enabled": {
+          "name": "enabled",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "version": {
+          "name": "version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "library_entry_tag_by_tag": {
+          "name": "library_entry_tag_by_tag",
+          "columns": [
+            "user_id",
+            "tag_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "library_entry_tag_user_id_user_id_fk": {
+          "name": "library_entry_tag_user_id_user_id_fk",
+          "tableFrom": "library_entry_tag",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "library_entry_tag_user_id_entry_id_library_entry_user_id_id_fk": {
+          "name": "library_entry_tag_user_id_entry_id_library_entry_user_id_id_fk",
+          "tableFrom": "library_entry_tag",
+          "tableTo": "library_entry",
+          "columnsFrom": [
+            "user_id",
+            "entry_id"
+          ],
+          "columnsTo": [
+            "user_id",
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "library_entry_tag_user_id_tag_id_library_tag_user_id_id_fk": {
+          "name": "library_entry_tag_user_id_tag_id_library_tag_user_id_id_fk",
+          "tableFrom": "library_entry_tag",
+          "tableTo": "library_tag",
+          "columnsFrom": [
+            "user_id",
+            "tag_id"
+          ],
+          "columnsTo": [
+            "user_id",
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "library_entry_tag_user_id_entry_id_tag_id_pk": {
+          "columns": [
+            "user_id",
+            "entry_id",
+            "tag_id"
+          ],
+          "name": "library_entry_tag_user_id_entry_id_tag_id_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "library_folder": {
+      "name": "library_folder",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "parent_id": {
+          "name": "parent_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name_key": {
+          "name": "name_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "version": {
+          "name": "version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
+        }
+      },
+      "indexes": {
+        "library_folder_root_name": {
+          "name": "library_folder_root_name",
+          "columns": [
+            "user_id",
+            "name_key"
+          ],
+          "isUnique": true,
+          "where": "\"library_folder\".\"parent_id\" is null"
+        },
+        "library_folder_child_name": {
+          "name": "library_folder_child_name",
+          "columns": [
+            "user_id",
+            "parent_id",
+            "name_key"
+          ],
+          "isUnique": true,
+          "where": "\"library_folder\".\"parent_id\" is not null"
+        }
+      },
+      "foreignKeys": {
+        "library_folder_user_id_user_id_fk": {
+          "name": "library_folder_user_id_user_id_fk",
+          "tableFrom": "library_folder",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "library_folder_user_id_parent_id_library_folder_user_id_id_fk": {
+          "name": "library_folder_user_id_parent_id_library_folder_user_id_id_fk",
+          "tableFrom": "library_folder",
+          "tableTo": "library_folder",
+          "columnsFrom": [
+            "user_id",
+            "parent_id"
+          ],
+          "columnsTo": [
+            "user_id",
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "library_folder_user_id_id_pk": {
+          "columns": [
+            "user_id",
+            "id"
+          ],
+          "name": "library_folder_user_id_id_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "library_folder_id": {
+          "name": "library_folder_id",
+          "value": "typeof(\"library_folder\".\"id\") = 'text' and length(cast(\"library_folder\".\"id\" as blob)) = 36\n    and substr(\"library_folder\".\"id\", 9, 1) = '-' and substr(\"library_folder\".\"id\", 14, 1) = '-'\n    and substr(\"library_folder\".\"id\", 19, 1) = '-' and substr(\"library_folder\".\"id\", 24, 1) = '-'\n    and length(replace(\"library_folder\".\"id\", '-', '')) = 32\n    and replace(\"library_folder\".\"id\", '-', '') not glob '*[^0-9a-f]*'"
+        },
+        "library_folder_parent": {
+          "name": "library_folder_parent",
+          "value": "\"library_folder\".\"parent_id\" is null or \"library_folder\".\"parent_id\" <> \"library_folder\".\"id\""
+        },
+        "library_folder_name_length": {
+          "name": "library_folder_name_length",
+          "value": "length(\"library_folder\".\"name\") between 1 and 128 and instr(\"library_folder\".\"name\", char(0)) = 0"
+        }
+      }
+    },
+    "library_position": {
+      "name": "library_position",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "entry_id": {
+          "name": "entry_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "data": {
+          "name": "data",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "version": {
+          "name": "version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "library_position_user_id_user_id_fk": {
+          "name": "library_position_user_id_user_id_fk",
+          "tableFrom": "library_position",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "library_position_user_id_entry_id_library_entry_user_id_id_fk": {
+          "name": "library_position_user_id_entry_id_library_entry_user_id_id_fk",
+          "tableFrom": "library_position",
+          "tableTo": "library_entry",
+          "columnsFrom": [
+            "user_id",
+            "entry_id"
+          ],
+          "columnsTo": [
+            "user_id",
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "library_position_user_id_entry_id_pk": {
+          "columns": [
+            "user_id",
+            "entry_id"
+          ],
+          "name": "library_position_user_id_entry_id_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "library_receipt": {
+      "name": "library_receipt",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "operation_id": {
+          "name": "operation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "digest": {
+          "name": "digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "version": {
+          "name": "version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "library_receipt_user_id_user_id_fk": {
+          "name": "library_receipt_user_id_user_id_fk",
+          "tableFrom": "library_receipt",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "library_receipt_user_id_operation_id_pk": {
+          "columns": [
+            "user_id",
+            "operation_id"
+          ],
+          "name": "library_receipt_user_id_operation_id_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "library_tag": {
+      "name": "library_tag",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name_key": {
+          "name": "name_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "version": {
+          "name": "version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "library_tag_user_id_name_key_unique": {
+          "name": "library_tag_user_id_name_key_unique",
+          "columns": [
+            "user_id",
+            "name_key"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "library_tag_user_id_user_id_fk": {
+          "name": "library_tag_user_id_user_id_fk",
+          "tableFrom": "library_tag",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "library_tag_user_id_id_pk": {
+          "columns": [
+            "user_id",
+            "id"
+          ],
+          "name": "library_tag_user_id_id_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "login_device": {
+      "name": "login_device",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "credential_hash": {
+          "name": "credential_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
+        },
+        "last_logged_in_at": {
+          "name": "last_logged_in_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
+        }
+      },
+      "indexes": {
+        "login_device_credential_hash_unique": {
+          "name": "login_device_credential_hash_unique",
+          "columns": [
+            "credential_hash"
+          ],
+          "isUnique": true
+        },
+        "login_device_user_login_idx": {
+          "name": "login_device_user_login_idx",
+          "columns": [
+            "user_id",
+            "\"last_logged_in_at\" desc",
+            "id"
+          ],
+          "isUnique": false
+        },
+        "login_device_id_user_unique": {
+          "name": "login_device_id_user_unique",
+          "columns": [
+            "id",
+            "user_id"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "login_device_user_id_user_id_fk": {
+          "name": "login_device_user_id_user_id_fk",
+          "tableFrom": "login_device",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "login_device_id_shape": {
+          "name": "login_device_id_shape",
+          "value": "typeof(\"login_device\".\"id\") = 'text' and length(cast(\"login_device\".\"id\" as blob)) = 36\n    and substr(\"login_device\".\"id\", 9, 1) = '-' and substr(\"login_device\".\"id\", 14, 1) = '-'\n    and substr(\"login_device\".\"id\", 19, 1) = '-' and substr(\"login_device\".\"id\", 24, 1) = '-'\n    and length(replace(\"login_device\".\"id\", '-', '')) = 32\n    and replace(\"login_device\".\"id\", '-', '') not glob '*[^0-9a-f]*'"
+        },
+        "login_device_credential_shape": {
+          "name": "login_device_credential_shape",
+          "value": "typeof(\"login_device\".\"credential_hash\") = 'text' and length(cast(\"login_device\".\"credential_hash\" as blob)) = 64 and length(\"login_device\".\"credential_hash\") = 64 and \"login_device\".\"credential_hash\" not glob '*[^0-9a-f]*'"
+        },
+        "login_device_time_shape": {
+          "name": "login_device_time_shape",
+          "value": "typeof(\"login_device\".\"created_at\") = 'integer' and \"login_device\".\"created_at\" between -8640000000000000 and 8640000000000000 and typeof(\"login_device\".\"last_logged_in_at\") = 'integer' and \"login_device\".\"last_logged_in_at\" between -8640000000000000 and 8640000000000000 and \"login_device\".\"last_logged_in_at\" >= \"login_device\".\"created_at\""
+        }
+      }
+    },
+    "membership": {
+      "name": "membership",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "plan": {
+          "name": "plan",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "membership_user_id_user_id_fk": {
+          "name": "membership_user_id_user_id_fk",
+          "tableFrom": "membership",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "membership_user_id_plan_pk": {
+          "columns": [
+            "user_id",
+            "plan"
+          ],
+          "name": "membership_user_id_plan_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "membership_plan_check": {
+          "name": "membership_plan_check",
+          "value": "\"membership\".\"plan\" in ('pro', 'max', 'lifetime')"
+        },
+        "membership_expiry_shape": {
+          "name": "membership_expiry_shape",
+          "value": "(\"membership\".\"plan\" = 'lifetime' and \"membership\".\"expires_at\" is null) or (\"membership\".\"plan\" in ('pro', 'max') and typeof(\"membership\".\"expires_at\") = 'integer' and \"membership\".\"expires_at\" between -8640000000000000 and 8640000000000000)"
+        },
+        "membership_time_shape": {
+          "name": "membership_time_shape",
+          "value": "typeof(\"membership\".\"created_at\") = 'integer' and \"membership\".\"created_at\" between -8640000000000000 and 8640000000000000 and typeof(\"membership\".\"updated_at\") = 'integer' and \"membership\".\"updated_at\" between -8640000000000000 and 8640000000000000 and \"membership\".\"updated_at\" >= \"membership\".\"created_at\""
+        }
+      }
+    },
+    "membership_point_grant": {
+      "name": "membership_point_grant",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "code_id": {
+          "name": "code_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "points": {
+          "name": "points",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
+        }
+      },
+      "indexes": {
+        "membership_point_grant_user_id_unique": {
+          "name": "membership_point_grant_user_id_unique",
+          "columns": [
+            "user_id"
+          ],
+          "isUnique": true
+        },
+        "membership_point_grant_code_id_unique": {
+          "name": "membership_point_grant_code_id_unique",
+          "columns": [
+            "code_id"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "membership_point_grant_user_id_user_id_fk": {
+          "name": "membership_point_grant_user_id_user_id_fk",
+          "tableFrom": "membership_point_grant",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "membership_point_grant_code_id_redemption_code_id_fk": {
+          "name": "membership_point_grant_code_id_redemption_code_id_fk",
+          "tableFrom": "membership_point_grant",
+          "tableTo": "redemption_code",
+          "columnsFrom": [
+            "code_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "membership_point_grant_id_shape": {
+          "name": "membership_point_grant_id_shape",
+          "value": "typeof(\"membership_point_grant\".\"id\") = 'text' and length(cast(\"membership_point_grant\".\"id\" as blob)) = 36\n    and substr(\"membership_point_grant\".\"id\", 9, 1) = '-' and substr(\"membership_point_grant\".\"id\", 14, 1) = '-'\n    and substr(\"membership_point_grant\".\"id\", 19, 1) = '-' and substr(\"membership_point_grant\".\"id\", 24, 1) = '-'\n    and length(replace(\"membership_point_grant\".\"id\", '-', '')) = 32\n    and replace(\"membership_point_grant\".\"id\", '-', '') not glob '*[^0-9a-f]*'"
+        },
+        "membership_point_grant_value": {
+          "name": "membership_point_grant_value",
+          "value": "typeof(\"membership_point_grant\".\"points\") = 'integer' and \"membership_point_grant\".\"points\" between 1 and 1000000 and typeof(\"membership_point_grant\".\"created_at\") = 'integer' and \"membership_point_grant\".\"created_at\" between -8640000000000000 and 8640000000000000"
+        }
+      }
+    },
+    "redemption_code": {
+      "name": "redemption_code",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "batch_id": {
+          "name": "batch_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "code_hash": {
+          "name": "code_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "code_suffix": {
+          "name": "code_suffix",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "plan": {
+          "name": "plan",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "duration_days": {
+          "name": "duration_days",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "gift_points": {
+          "name": "gift_points",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
+        },
+        "created_by_user_id": {
+          "name": "created_by_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "disabled_at": {
+          "name": "disabled_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "disabled_by_user_id": {
+          "name": "disabled_by_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "disable_reason": {
+          "name": "disable_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "redeemed_at": {
+          "name": "redeemed_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "redeemed_by_user_id": {
+          "name": "redeemed_by_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "redeemed_expires_at": {
+          "name": "redeemed_expires_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "redemption_code_code_hash_unique": {
+          "name": "redemption_code_code_hash_unique",
+          "columns": [
+            "code_hash"
+          ],
+          "isUnique": true
+        },
+        "redemption_code_created_idx": {
+          "name": "redemption_code_created_idx",
+          "columns": [
+            "\"created_at\" desc",
+            "id"
+          ],
+          "isUnique": false
+        },
+        "redemption_code_batch_idx": {
+          "name": "redemption_code_batch_idx",
+          "columns": [
+            "batch_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "redemption_code_created_by_user_id_user_id_fk": {
+          "name": "redemption_code_created_by_user_id_user_id_fk",
+          "tableFrom": "redemption_code",
+          "tableTo": "user",
+          "columnsFrom": [
+            "created_by_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "redemption_code_disabled_by_user_id_user_id_fk": {
+          "name": "redemption_code_disabled_by_user_id_user_id_fk",
+          "tableFrom": "redemption_code",
+          "tableTo": "user",
+          "columnsFrom": [
+            "disabled_by_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "redemption_code_redeemed_by_user_id_user_id_fk": {
+          "name": "redemption_code_redeemed_by_user_id_user_id_fk",
+          "tableFrom": "redemption_code",
+          "tableTo": "user",
+          "columnsFrom": [
+            "redeemed_by_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "redemption_code_id_shape": {
+          "name": "redemption_code_id_shape",
+          "value": "typeof(\"redemption_code\".\"id\") = 'text' and length(cast(\"redemption_code\".\"id\" as blob)) = 36\n    and substr(\"redemption_code\".\"id\", 9, 1) = '-' and substr(\"redemption_code\".\"id\", 14, 1) = '-'\n    and substr(\"redemption_code\".\"id\", 19, 1) = '-' and substr(\"redemption_code\".\"id\", 24, 1) = '-'\n    and length(replace(\"redemption_code\".\"id\", '-', '')) = 32\n    and replace(\"redemption_code\".\"id\", '-', '') not glob '*[^0-9a-f]*' and typeof(\"redemption_code\".\"batch_id\") = 'text' and length(cast(\"redemption_code\".\"batch_id\" as blob)) = 36\n    and substr(\"redemption_code\".\"batch_id\", 9, 1) = '-' and substr(\"redemption_code\".\"batch_id\", 14, 1) = '-'\n    and substr(\"redemption_code\".\"batch_id\", 19, 1) = '-' and substr(\"redemption_code\".\"batch_id\", 24, 1) = '-'\n    and length(replace(\"redemption_code\".\"batch_id\", '-', '')) = 32\n    and replace(\"redemption_code\".\"batch_id\", '-', '') not glob '*[^0-9a-f]*'"
+        },
+        "redemption_code_plan_check": {
+          "name": "redemption_code_plan_check",
+          "value": "\"redemption_code\".\"plan\" in ('pro', 'max', 'lifetime')"
+        },
+        "redemption_code_secret_shape": {
+          "name": "redemption_code_secret_shape",
+          "value": "typeof(\"redemption_code\".\"code_hash\") = 'text' and length(cast(\"redemption_code\".\"code_hash\" as blob)) = 64 and length(\"redemption_code\".\"code_hash\") = 64 and \"redemption_code\".\"code_hash\" not glob '*[^0-9a-f]*' and typeof(\"redemption_code\".\"code_suffix\") = 'text' and length(cast(\"redemption_code\".\"code_suffix\" as blob)) = 4 and length(\"redemption_code\".\"code_suffix\") = 4 and \"redemption_code\".\"code_suffix\" not glob '*[^0-9A-F]*'"
+        },
+        "redemption_code_benefit_shape": {
+          "name": "redemption_code_benefit_shape",
+          "value": "(\"redemption_code\".\"plan\" in ('pro', 'max') and typeof(\"redemption_code\".\"duration_days\") = 'integer' and \"redemption_code\".\"duration_days\" between 1 and 3650 and \"redemption_code\".\"gift_points\" is null) or (\"redemption_code\".\"plan\" = 'lifetime' and \"redemption_code\".\"duration_days\" is null and typeof(\"redemption_code\".\"gift_points\") = 'integer' and \"redemption_code\".\"gift_points\" between 1 and 1000000)"
+        },
+        "redemption_code_disable_shape": {
+          "name": "redemption_code_disable_shape",
+          "value": "(\"redemption_code\".\"disabled_at\" is null and \"redemption_code\".\"disabled_by_user_id\" is null and \"redemption_code\".\"disable_reason\" is null) or (\"redemption_code\".\"disabled_at\" is not null and \"redemption_code\".\"disabled_by_user_id\" is not null and \"redemption_code\".\"disable_reason\" is not null and length(trim(\"redemption_code\".\"disable_reason\")) between 1 and 500 and instr(\"redemption_code\".\"disable_reason\", char(0)) = 0 and \"redemption_code\".\"redeemed_at\" is null)"
+        },
+        "redemption_code_redeem_shape": {
+          "name": "redemption_code_redeem_shape",
+          "value": "(\"redemption_code\".\"redeemed_at\" is null and \"redemption_code\".\"redeemed_by_user_id\" is null and \"redemption_code\".\"redeemed_expires_at\" is null) or (\"redemption_code\".\"redeemed_at\" is not null and \"redemption_code\".\"redeemed_by_user_id\" is not null and \"redemption_code\".\"disabled_at\" is null and ((\"redemption_code\".\"plan\" = 'lifetime' and \"redemption_code\".\"redeemed_expires_at\" is null) or (\"redemption_code\".\"plan\" in ('pro', 'max') and typeof(\"redemption_code\".\"redeemed_expires_at\") = 'integer' and \"redemption_code\".\"redeemed_expires_at\" between -8640000000000000 and 8640000000000000)))"
+        },
+        "redemption_code_time_shape": {
+          "name": "redemption_code_time_shape",
+          "value": "typeof(\"redemption_code\".\"created_at\") = 'integer' and \"redemption_code\".\"created_at\" between -8640000000000000 and 8640000000000000 and (\"redemption_code\".\"expires_at\" is null or (typeof(\"redemption_code\".\"expires_at\") = 'integer' and \"redemption_code\".\"expires_at\" between -8640000000000000 and 8640000000000000)) and (\"redemption_code\".\"disabled_at\" is null or (typeof(\"redemption_code\".\"disabled_at\") = 'integer' and \"redemption_code\".\"disabled_at\" between -8640000000000000 and 8640000000000000 and \"redemption_code\".\"disabled_at\" >= \"redemption_code\".\"created_at\")) and (\"redemption_code\".\"redeemed_at\" is null or (typeof(\"redemption_code\".\"redeemed_at\") = 'integer' and \"redemption_code\".\"redeemed_at\" between -8640000000000000 and 8640000000000000 and \"redemption_code\".\"redeemed_at\" >= \"redemption_code\".\"created_at\"))"
+        }
+      }
+    },
+    "session": {
+      "name": "session",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "token": {
+          "name": "token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "ip_address": {
+          "name": "ip_address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "user_agent": {
+          "name": "user_agent",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "impersonated_by": {
+          "name": "impersonated_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "device_id": {
+          "name": "device_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "session_token_unique": {
+          "name": "session_token_unique",
+          "columns": [
+            "token"
+          ],
+          "isUnique": true
+        },
+        "session_userId_idx": {
+          "name": "session_userId_idx",
+          "columns": [
+            "user_id"
+          ],
+          "isUnique": false
+        },
+        "session_user_device_expiry_idx": {
+          "name": "session_user_device_expiry_idx",
+          "columns": [
+            "user_id",
+            "device_id",
+            "expires_at"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "session_user_id_user_id_fk": {
+          "name": "session_user_id_user_id_fk",
+          "tableFrom": "session",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "session_device_user_fk": {
+          "name": "session_device_user_fk",
+          "tableFrom": "session",
+          "tableTo": "login_device",
+          "columnsFrom": [
+            "device_id",
+            "user_id"
+          ],
+          "columnsTo": [
+            "id",
+            "user_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "sync_notification_state": {
+      "name": "sync_notification_state",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "version": {
+          "name": "version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "changed_at": {
+          "name": "changed_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "sync_notification_state_user_id_user_id_fk": {
+          "name": "sync_notification_state_user_id_user_id_fk",
+          "tableFrom": "sync_notification_state",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "sync_version_positive_int64": {
+          "name": "sync_version_positive_int64",
+          "value": "typeof(\"sync_notification_state\".\"version\") = 'text' and length(\"sync_notification_state\".\"version\") between 1 and 19 and length(cast(\"sync_notification_state\".\"version\" as blob)) = length(\"sync_notification_state\".\"version\") and substr(\"sync_notification_state\".\"version\", 1, 1) between '1' and '9' and \"sync_notification_state\".\"version\" not glob '*[^0-9]*' and (length(\"sync_notification_state\".\"version\") < 19 or \"sync_notification_state\".\"version\" <= '9223372036854775807')"
+        },
+        "sync_changed_at_valid": {
+          "name": "sync_changed_at_valid",
+          "value": "typeof(\"sync_notification_state\".\"changed_at\") = 'integer' and \"sync_notification_state\".\"changed_at\" between -8640000000000000 and 8640000000000000 and \"sync_notification_state\".\"changed_at\" between -62167219200000 and 253402300799999"
+        }
+      }
+    },
+    "user": {
+      "name": "user",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "email_verified": {
+          "name": "email_verified",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
+        },
+        "image": {
+          "name": "image",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'user'"
+        },
+        "banned": {
+          "name": "banned",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false,
+          "default": false
+        },
+        "ban_reason": {
+          "name": "ban_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "ban_expires": {
+          "name": "ban_expires",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "user_email_unique": {
+          "name": "user_email_unique",
+          "columns": [
+            "email"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "user_role_check": {
+          "name": "user_role_check",
+          "value": "\"user\".\"role\" in ('user', 'admin', 'super_admin')"
+        },
+        "user_email_verified_check": {
+          "name": "user_email_verified_check",
+          "value": "\"user\".\"email_verified\" in (0, 1)"
+        },
+        "user_banned_check": {
+          "name": "user_banned_check",
+          "value": "\"user\".\"banned\" is null or \"user\".\"banned\" in (0, 1)"
+        }
+      }
+    },
+    "verification": {
+      "name": "verification",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "identifier": {
+          "name": "identifier",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "value": {
+          "name": "value",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
+        }
+      },
+      "indexes": {
+        "verification_identifier_idx": {
+          "name": "verification_identifier_idx",
+          "columns": [
+            "identifier"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    }
+  },
+  "views": {},
+  "enums": {},
+  "_meta": {
+    "schemas": {},
+    "tables": {},
+    "columns": {}
+  },
+  "internal": {
+    "indexes": {
+      "audit_event_created_id_idx": {
+        "columns": {
+          "\"created_at\" desc": {
+            "isExpression": true
+          },
+          "\"id\" desc": {
+            "isExpression": true
+          }
+        }
+      },
+      "audit_event_actor_created_id_idx": {
+        "columns": {
+          "\"created_at\" desc": {
+            "isExpression": true
+          },
+          "\"id\" desc": {
+            "isExpression": true
+          }
+        }
+      },
+      "audit_event_type_created_id_idx": {
+        "columns": {
+          "\"created_at\" desc": {
+            "isExpression": true
+          },
+          "\"id\" desc": {
+            "isExpression": true
+          }
+        }
+      },
+      "login_device_user_login_idx": {
+        "columns": {
+          "\"last_logged_in_at\" desc": {
+            "isExpression": true
+          }
+        }
+      },
+      "redemption_code_created_idx": {
+        "columns": {
+          "\"created_at\" desc": {
+            "isExpression": true
+          }
+        }
+      }
+    }
+  }
+}
