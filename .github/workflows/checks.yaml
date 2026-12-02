@@ -38,3 +38,21 @@ jobs:
           bun run api:generate
           git diff --exit-code -- docs/api/
       - run: bun run build
+      - name: 在一次性 Ubuntu runner 验证 systemd 新装与已有库接管
+        shell: bash
+        run: |
+          set -euo pipefail
+          deploy() { sudo env "PATH=$PATH" bash deploy/systemd.sh "$1"; }
+          test ! -e /etc/folinel/api.env
+          test ! -e /var/lib/folinel/folinel.sqlite
+          deploy config
+          before=$(sudo sha256sum /etc/folinel/api.env)
+          deploy config
+          test "$before" = "$(sudo sha256sum /etc/folinel/api.env)"
+          if deploy existing; then exit 1; fi
+          deploy new
+          systemctl is-enabled --quiet folinel.service
+          test "$(ps -o user= -p "$(systemctl show -p MainPID --value folinel.service)" | xargs)" = folinel
+          if deploy new; then exit 1; fi
+          deploy existing
+          curl -fsS http://127.0.0.1:8787/health

@@ -41,5 +41,5 @@
 
 - Flutter Drift 模型与外键见 [数据库定义](../../folinel-flutter/lib/core/database/app_database.dart)。
 - 去重、正文、标记、批注编辑和删除见 [内容仓储](../../folinel-flutter/lib/features/library/data/library_repository.dart)。名称及归属规则见 [归类仓储](../../folinel-flutter/lib/features/library/data/library_collections_repository.dart)。
-- 笔记列表和划线写入见 [笔记面板](../../folinel-flutter/lib/features/reader/presentation/reader_notes_panel.dart) 与 [批注控制器](../../folinel-flutter/lib/features/reader/application/reader_annotations_controller.dart)。解析模型见 [Clip Kit](../../folinel-flutter/packages/clip_kit/lib/src/models.dart)。跨对象校验见 [备份记录校验](../../folinel-flutter/lib/features/backup/data/backup_archive.dart)。
+- 笔记列表和划线写入见 [笔记面板](../../folinel-flutter/lib/features/reader/presentation/information/reader_notes_panel.dart) 与 [批注控制器](../../folinel-flutter/lib/features/reader/application/reader_annotations_controller.dart)。解析模型见 [Clip Kit](../../folinel-flutter/packages/clip_kit/lib/src/models.dart)。跨对象校验见 [备份记录校验](../../folinel-flutter/lib/features/backup/data/backup_archive.dart)。
 - Flutter 通过 path 依赖使用 Reader Kit，定位格式见 [锚点](../../../reader_kit/packages/reader_kit_core/lib/src/reader_highlight.dart) 与 [阅读位置](../../../reader_kit/packages/reader_kit_core/lib/src/reader_position.dart)。服务器的提交后通知见 [同步服务](../apps/api/src/routes/sync-notifications/service.ts)。
