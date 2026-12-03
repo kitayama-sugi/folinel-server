@@ -23,7 +23,6 @@ export type MembershipFailureStatus =
   | 'code_missing'
   | 'unavailable'
   | 'already_redeemed'
-  | 'lifetime_owned'
   | 'limited';
 export type MembershipFailure = {
   status: MembershipFailureStatus;

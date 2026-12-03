@@ -9,13 +9,7 @@ import {
   requireAdminSession,
 } from '../../auth/management-policy';
 import { db } from '../../db/sqlite/runtime';
-import {
-  membership,
-  membershipPlans,
-  membershipPointGrant,
-  redemptionCode,
-  user,
-} from '../../db/sqlite/schema';
+import { membership, user } from '../../db/sqlite/schema';
 import {
   assertCodeRow,
   type CodeRow,
@@ -31,11 +25,10 @@ import {
 export type MembershipProfile = {
   userId: string;
   memberships: Array<{
-    plan: 'pro' | 'max' | 'lifetime';
+    plan: 'pro';
     active: boolean;
     expiresAt: string | null;
   }>;
-  giftedPoints: number;
 };
 export async function readMembershipProfile(
   database: import('../../db/sqlite/client').SqliteExecutor,
@@ -45,63 +38,33 @@ export async function readMembershipProfile(
   const rows = await database
     .select()
     .from(membership)
-    .where(eq(membership.userId, userId));
+    .where(and(eq(membership.userId, userId), eq(membership.plan, 'pro')));
   for (const row of rows) {
     if (
-      !membershipPlans.includes(row.plan) ||
+      row.plan !== 'pro' ||
       !validMembershipDate(row.createdAt) ||
       !validMembershipDate(row.updatedAt) ||
       row.updatedAt.getTime() < row.createdAt.getTime() ||
-      (row.plan === 'lifetime'
-        ? row.expiresAt !== null
-        : !row.expiresAt || !validMembershipDate(row.expiresAt))
+      !row.expiresAt ||
+      !validMembershipDate(row.expiresAt)
     )
       throw new Error('会员记录结构异常。');
   }
-  const grants = await database
-    .select()
-    .from(membershipPointGrant)
-    .where(eq(membershipPointGrant.userId, userId));
-  const lifetime = rows.find((row) => row.plan === 'lifetime');
-  if (grants.length > 1 || Boolean(lifetime) !== Boolean(grants[0]))
-    throw new Error('永久会员与一次赠点记录不符。');
-  const gift = grants[0];
-  if (gift) {
-    const [source] = await database
-      .select()
-      .from(redemptionCode)
-      .where(eq(redemptionCode.id, gift.codeId));
-    if (!source) throw new Error('买断赠点来源不存在。');
-    assertCodeRow(source);
-    if (
-      source.plan !== 'lifetime' ||
-      source.redeemedByUserId !== userId ||
-      source.giftPoints !== gift.points ||
-      !source.redeemedAt ||
-      !validMembershipDate(gift.createdAt) ||
-      gift.createdAt.getTime() !== source.redeemedAt.getTime() ||
-      gift.points < 1 ||
-      gift.points > 1_000_000
-    )
-      throw new Error('买断赠点与核销来源不符。');
-  }
+  const record = rows[0];
   return {
     userId,
-    memberships: membershipPlans.map((plan) => {
-      const record = rows.find((row) => row.plan === plan);
-      return {
-        plan,
+    memberships: [
+      {
+        plan: 'pro',
         active: Boolean(
-          record &&
-            (plan === 'lifetime' ||
-              (record.expiresAt?.getTime() ?? 0) > now.getTime()),
+          record && (record.expiresAt?.getTime() ?? 0) > now.getTime(),
         ),
         expiresAt: record?.expiresAt?.toISOString() ?? null,
-      };
-    }),
-    giftedPoints: gift?.points ?? 0,
+      },
+    ],
   };
 }
+
 export async function getOwnMemberships(
   input: { authorization: string },
   database: MembershipDatabase = db,
@@ -156,26 +119,22 @@ export async function getAdminUserMemberships(
   }
 }
 
-// 调用方持有本人行锁和码锁，并已在同一事务写入码的核销者；不提供独立赠点接口。
+// 调用方已在同一串行事务中复核身份并保存码的核销者。
 export async function applyMembershipCode(
   database: import('../../db/sqlite/client').SqliteExecutor,
   userId: string,
   code: CodeRow,
   now: Date,
 ) {
+  assertCodeRow(code);
   const [previous] = await database
     .select()
     .from(membership)
     .where(and(eq(membership.userId, userId), eq(membership.plan, code.plan)));
-  if (code.plan === 'lifetime' && previous)
-    throw new MembershipRejected('lifetime_owned');
-  const expiresAt =
-    code.plan === 'lifetime'
-      ? null
-      : new Date(
-          Math.max(now.getTime(), previous?.expiresAt?.getTime() ?? 0) +
-            (code.durationDays ?? 0) * 86_400_000,
-        );
+  const expiresAt = new Date(
+    Math.max(now.getTime(), previous?.expiresAt?.getTime() ?? 0) +
+      (code.durationDays ?? 0) * 86_400_000,
+  );
   if (expiresAt && !validMembershipDate(expiresAt))
     throw new Error('会员期限超出可表示范围。');
   const [saved] = await database
@@ -202,25 +161,5 @@ export async function applyMembershipCode(
     saved.updatedAt.getTime() !== now.getTime()
   )
     throw new Error('会员权益未正确保存。');
-  if (code.plan === 'lifetime') {
-    if (!code.giftPoints) throw new Error('买断赠点缺失。');
-    const [gift] = await database
-      .insert(membershipPointGrant)
-      .values({
-        userId,
-        codeId: code.id,
-        points: code.giftPoints,
-        createdAt: now,
-      })
-      .returning();
-    if (
-      !gift ||
-      gift.userId !== userId ||
-      gift.codeId !== code.id ||
-      gift.points !== code.giftPoints ||
-      gift.createdAt.getTime() !== now.getTime()
-    )
-      throw new Error('买断赠点未正确保存。');
-  }
   return expiresAt;
 }

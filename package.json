@@ -19,6 +19,7 @@
     "test:api": "bun run --filter @folinel/api test",
     "api:generate": "bun run --filter @folinel/api api:generate",
     "admin:init": "bun run --cwd apps/api admin:init",
-    "build": "bun run typecheck && bun run --filter @folinel/admin build"
+    "build": "bun run typecheck && bun run --filter @folinel/admin build",
+    "dev:demo": "bun run --cwd apps/api dev:demo"
   }
 }

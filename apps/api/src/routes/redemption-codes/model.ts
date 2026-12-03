@@ -7,24 +7,14 @@ const options = {
   count: t.Optional(t.Integer({ minimum: 1, maximum: 100, default: 1 })),
   expiresAt: t.Optional(nullableDateModel),
 };
-export const createCodesModel = t.Union([
-  t.Object(
-    {
-      ...options,
-      plan: t.Union([t.Literal('pro'), t.Literal('max')]),
-      durationDays: t.Integer({ minimum: 1, maximum: 3650 }),
-    },
-    { additionalProperties: false },
-  ),
-  t.Object(
-    {
-      ...options,
-      plan: t.Literal('lifetime'),
-      giftPoints: t.Integer({ minimum: 1, maximum: 1_000_000 }),
-    },
-    { additionalProperties: false },
-  ),
-]);
+export const createCodesModel = t.Object(
+  {
+    ...options,
+    plan: membershipPlanModel,
+    durationDays: t.Integer({ minimum: 1, maximum: 3650 }),
+  },
+  { additionalProperties: false },
+);
 export const codeStatusModel = t.Union([
   t.Literal('available'),
   t.Literal('expired'),
@@ -59,8 +49,7 @@ export const codeViewModel = t.Object({
   batchId: t.String({ format: 'uuid' }),
   codeSuffix: t.String({ pattern: '^[A-F0-9]{4}$' }),
   plan: membershipPlanModel,
-  durationDays: t.Nullable(t.Integer({ minimum: 1, maximum: 3650 })),
-  giftPoints: t.Nullable(t.Integer({ minimum: 1, maximum: 1_000_000 })),
+  durationDays: t.Integer({ minimum: 1, maximum: 3650 }),
   expiresAt: nullableDateModel,
   createdAt: t.String({ format: 'date-time' }),
   createdByUserId: t.String(),

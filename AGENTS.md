@@ -1,5 +1,23 @@
 # folinel-server 开发约定
 
+## 手机 App 扫码登录桌面（2026-12-03）
+
+用户已授权开始实现手机 App 扫码授权桌面登录，本步为服务端 API。复用 Better Auth 1.7.18 官方 deviceAuthorization；项目提供创建／轮询／查看／批准／拒绝五个入口，原生 `/api/auth/device*` 不开放。手机须有效绑定原 Bearer 并明确批准，桌面领取时复核手机与 Free 两台／有效 Pro 不限，码消费、会话、设备绑定及审计同事务。二维码仅含 userCode，私有 deviceCode 不进入二维码或日志。新增 `0006_daffy_natasha_romanoff` 迁移，已有库停服后显式升级，禁止启动自动迁移。手机／桌面 Flutter 的扫码、二维码与确认界面仍待接入。契约见 `docs/api-qr-login.md`。
+
+## 当前会员方案（2026-12-03，覆盖下方历史方案）
+
+用户确认前期只有 Free／Pro。没有有效 Pro 即 Free，最多两台有效登录设备；有效 Pro 不限，过期保留最近成功登录的两台，同时间按设备 ID 升序。只发放和核销按天 Pro 码，沿用续期和本人同码重试幂等，不实现支付。会员响应仅一个 pro 状态项，不含赠点；后台明确展示 Free／Pro。历史 Max／Lifetime 和赠点存储保留，不参与当前读取、核销或设备授权，无新增迁移。契约见 `docs/api-memberships.md`。
+
+开发联调可运行 `bun run dev:demo` + `bun run dev:admin`：独立临时 SQLite 自动生成 25 个测试账号，覆盖 Free／有效 Pro／到期 Pro／停用；密码随机生成，仅写本机权限 0600 的凭据文件；停止演示删除临时数据，不能使用业务库或真实 SMTP。详见 `docs/admin-web.md`。
+
+## 管理端接入（2026-12-03）
+
+用户已授权编写后台管理界面并联调，覆盖下方历史“只开发 API、不改管理端”的限制。`apps/admin` 使用 React／Vite／shadcn／TanStack Query，接入已实现的用户、会员只读、会话、兑换码、域名和审计 API，不新增后台权限。当前网页登录使用原 Bearer 与按账号保存的设备凭据；本地代理默认 8787，管理端 5173。真实浏览器测试使用独立临时 SQLite，不迁移业务库或创建真实账号。运行与验证见 `docs/admin-web.md`。
+
+## 最新设备额度（2026-12-03）
+
+用户已明确将免费设备上限从 1 台改为 2 台。无有效 Pro 时最多两台有效登录设备；有效 Pro 不限。Pro 到期保留最近成功登录的两台，同时间按设备 ID 升序；超限拒绝新设备，同设备重登只替换本设备会话。该决定覆盖下方历史额度。更新代码并重启 API 即生效，不新增数据库迁移。契约见 `docs/api-device-management.md`。
+
 ## 当前同步方向（2026-12-02）
 
 用户改为由本项目服务器保存同步数据。手机保存后，同账号其他在线客户端应自动看到修改。当前先开发 API，旧 WebDAV／S3 方案作为历史记录。个人内容库已实现文件夹、标签、文章／归类、划线／想法／笔记和阅读位置的写入、幂等重试、变更补拉、快照与提交后 SSE。接入契约见 `docs/api-library.md`，既有文件夹路由见 `docs/api-library-folders.md`。当前范围以本节为准。已有库停服后用 `db:migrate` 显式升级。内容库字段按 Flutter 实现核对，见 `docs/api-library-sync-fields.md`。进度见 `docs/remaining-work.md`。

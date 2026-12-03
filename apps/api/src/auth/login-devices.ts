@@ -62,7 +62,7 @@ async function pruneDeviceSessions(
   database: DeviceDatabase,
   userId: string,
   active: Awaited<ReturnType<typeof readActiveLoginDevices>>,
-  limit: 1 | null,
+  limit: ReturnType<typeof deviceLimitFor>,
 ) {
   const overLimit =
     limit === null ? [] : active.slice(limit).map((device) => device.id);
@@ -109,8 +109,9 @@ export async function enforceDevicePolicy(
   let limit = deviceLimitFor(rows);
   const removed = await pruneDeviceSessions(database, userId, active, limit);
   // 会员时间不会因本事务变长；最后的审计／删除期间到期时只需再降到免费一次。
-  if (limit === null && deviceLimitFor(rows) === 1) {
-    limit = 1;
+  const latestLimit = deviceLimitFor(rows);
+  if (limit === null && latestLimit !== null) {
+    limit = latestLimit;
     active = await readActiveLoginDevices(database, userId);
     removed.push(
       ...(await pruneDeviceSessions(database, userId, active, limit)),
@@ -165,8 +166,9 @@ export async function bindLoginDevice(
   if (supplied !== null && !known) throw new DeviceLoginError('credential');
   const enforced = await enforceDevicePolicy(database, userId);
   if (
-    enforced.limit === 1 &&
-    enforced.activeDeviceIds.some((id) => id !== known?.id)
+    enforced.limit !== null &&
+    enforced.activeDeviceIds.filter((id) => id !== known?.id).length >=
+      enforced.limit
   ) {
     // 此时尚未生成秘密或写入新设备／会话；外层可提交旧会话失效后返回冲突。
     attempt.limitRejected = true;
@@ -254,9 +256,7 @@ export async function assertDeviceLoginSaved(
   )
     throw new Error('登录后的设备与会话不一致。');
   // 在最后一次业务读取之后检查真实时间；Pro 在途到期不能提交超额新设备。
-  if (
-    deviceLimitFor(memberships) === 1 &&
-    active.some((entry) => entry.id !== binding.deviceId)
-  )
+  const limit = deviceLimitFor(memberships);
+  if (limit !== null && active.length > limit)
     throw new DeviceLoginError('limit');
 }

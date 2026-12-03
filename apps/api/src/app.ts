@@ -6,6 +6,7 @@ import { accountRoutes } from './routes/account';
 import { adminRoutes } from './routes/admin';
 import { passwordResetRoutes } from './routes/auth-password-reset';
 import { registrationRoutes } from './routes/auth-registration';
+import { qrLoginRoutes } from './routes/qr-login';
 import {
   createSyncNotificationStreamRoutes,
   syncNotificationStreamOpenApi,
@@ -36,6 +37,7 @@ export function createApp(authHandler?: AuthHandler, options: AppOptions = {}) {
     .onError(({ error }) => publicErrorResponse(error))
     .use(registrationRoutes)
     .use(passwordResetRoutes)
+    .use(qrLoginRoutes)
     .use(streamRoutes)
     .use(accountRoutes)
     .use(adminRoutes)

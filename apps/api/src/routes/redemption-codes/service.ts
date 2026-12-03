@@ -19,11 +19,7 @@ import {
   requireAdminSession,
 } from '../../auth/management-policy';
 import { db } from '../../db/sqlite/runtime';
-import {
-  auditEvent,
-  membershipPointGrant,
-  redemptionCode,
-} from '../../db/sqlite/schema';
+import { auditEvent, redemptionCode } from '../../db/sqlite/schema';
 import {
   assertMembershipActorUnchanged,
   codeCreationLimiter,
@@ -56,26 +52,16 @@ const common = {
   count: z.number().int().min(1).max(100).default(1),
   expiresAt: deadline,
 };
-const benefitInput = z.union([
-  z
-    .object({
-      ...common,
-      plan: z.enum(['pro', 'max']),
-      durationDays: z.number().int().min(1).max(3650),
-    })
-    .strict(),
-  z
-    .object({
-      ...common,
-      plan: z.literal('lifetime'),
-      giftPoints: z.number().int().min(1).max(1_000_000),
-    })
-    .strict(),
-]);
+const benefitInput = z
+  .object({
+    ...common,
+    plan: z.literal('pro'),
+    durationDays: z.number().int().min(1).max(3650),
+  })
+  .strict();
 export type CodeBenefit = {
-  plan: 'pro' | 'max' | 'lifetime';
-  durationDays?: number;
-  giftPoints?: number;
+  plan: 'pro';
+  durationDays: number;
   count?: number;
   expiresAt?: string | null;
 };
@@ -91,7 +77,7 @@ const idInput = z.uuid().transform((value) => value.toLowerCase());
 const codeFilters = z.object({
   limit: z.number().int().min(1).max(100),
   offset: z.number().int().min(0).max(1_000_000),
-  plan: z.enum(['pro', 'max', 'lifetime']).optional(),
+  plan: z.literal('pro').optional(),
   status: z.enum(['available', 'expired', 'disabled', 'redeemed']).optional(),
   batchId: idInput.optional(),
 });
@@ -168,8 +154,8 @@ export async function createRedemptionCodes(
         codeHash: codeHash(code),
         codeSuffix: code.slice(-4),
         plan: benefit.plan,
-        durationDays: 'durationDays' in benefit ? benefit.durationDays : null,
-        giftPoints: 'giftPoints' in benefit ? benefit.giftPoints : null,
+        durationDays: benefit.durationDays,
+        giftPoints: null,
         expiresAt,
         createdAt: now,
         createdByUserId: locked.actor.id,
@@ -247,7 +233,7 @@ export async function listRedemptionCodes(
                 : undefined;
       const where = and(
         state,
-        filter.plan ? eq(redemptionCode.plan, filter.plan) : undefined,
+        eq(redemptionCode.plan, 'pro'),
         filter.batchId ? eq(redemptionCode.batchId, filter.batchId) : undefined,
       );
       const rows = await transaction
@@ -304,7 +290,7 @@ export async function getRedemptionCode(
         .select()
         .from(redemptionCode)
         .where(eq(redemptionCode.id, parsed.data));
-      if (!code) throw new MembershipRejected('code_missing');
+      if (code?.plan !== 'pro') throw new MembershipRejected('code_missing');
       if (code.id !== parsed.data) throw new Error('兑换码详情查询目标不符。');
       return { status: 'ok' as const, data: codeView(code, new Date()) };
     });
@@ -335,7 +321,7 @@ export async function disableRedemptionCode(
         .select()
         .from(redemptionCode)
         .where(eq(redemptionCode.id, parsed.data.codeId));
-      if (!code) throw new MembershipRejected('code_missing');
+      if (code?.plan !== 'pro') throw new MembershipRejected('code_missing');
       assertCodeRow(code);
       if (code.redeemedAt) throw new MembershipRejected('already_redeemed');
       if (code.disabledAt) {
@@ -402,7 +388,7 @@ export async function redeemMembershipCode(
         .select()
         .from(redemptionCode)
         .where(eq(redemptionCode.codeHash, hash));
-      if (!code) throw new MembershipRejected('unavailable');
+      if (code?.plan !== 'pro') throw new MembershipRejected('unavailable');
       assertCodeRow(code);
       if (code.codeHash !== hash || code.codeSuffix !== parsed.data.slice(-4))
         throw new Error('兑换码查找与秘密指纹不符。');
@@ -415,30 +401,13 @@ export async function redeemMembershipCode(
       if (code.redeemedAt) {
         if (code.redeemedByUserId !== locked.actor.id)
           throw new MembershipRejected('unavailable');
-        if (code.plan === 'lifetime') {
-          const [gift] = await transaction
-            .select()
-            .from(membershipPointGrant)
-            .where(eq(membershipPointGrant.userId, locked.actor.id));
-          // 买断重试只承认首次赠点的同一来源码，不能把另一张异常已用码当成幂等。
-          if (
-            !gift ||
-            gift.codeId !== code.id ||
-            gift.points !== code.giftPoints ||
-            gift.createdAt.getTime() !== code.redeemedAt.getTime()
-          )
-            throw new Error('买断幂等核销与首次赠点来源不符。');
-        }
         const existing = before.memberships.find(
           (item) => item.plan === code.plan,
         );
         if (
-          !existing ||
-          (code.plan === 'lifetime'
-            ? !existing.active
-            : !existing.expiresAt ||
-              !code.redeemedExpiresAt ||
-              Date.parse(existing.expiresAt) < code.redeemedExpiresAt.getTime())
+          !existing?.expiresAt ||
+          !code.redeemedExpiresAt ||
+          Date.parse(existing.expiresAt) < code.redeemedExpiresAt.getTime()
         )
           throw new Error('本人核销结果与当前会员记录不符。');
         await assertMembershipActorUnchanged(transaction, locked);
@@ -449,26 +418,16 @@ export async function redeemMembershipCode(
       }
       if (codeStatus(code, now) !== 'available')
         throw new MembershipRejected('unavailable');
-      if (
-        code.plan === 'lifetime' &&
-        before.memberships.some(
-          (item) => item.plan === 'lifetime' && item.active,
-        )
-      )
-        throw new MembershipRejected('lifetime_owned');
       const previous = before.memberships.find(
         (item) => item.plan === code.plan,
       );
-      const expiresAt =
-        code.plan === 'lifetime'
-          ? null
-          : new Date(
-              Math.max(
-                now.getTime(),
-                previous?.expiresAt ? Date.parse(previous.expiresAt) : 0,
-              ) +
-                (code.durationDays ?? 0) * 86_400_000,
-            );
+      const expiresAt = new Date(
+        Math.max(
+          now.getTime(),
+          previous?.expiresAt ? Date.parse(previous.expiresAt) : 0,
+        ) +
+          code.durationDays * 86_400_000,
+      );
       if (expiresAt && !validMembershipDate(expiresAt))
         throw new Error('会员叠加期限超出范围。');
       const changed = {
@@ -520,11 +479,6 @@ export async function redeemMembershipCode(
         )
           throw new Error('核销改变了非目标会员。');
       }
-      if (
-        after.giftedPoints !==
-        (code.plan === 'lifetime' ? code.giftPoints : before.giftedPoints)
-      )
-        throw new Error('核销赠点金额不符。');
       await writeAudit(
         transaction,
         locked.actor.id,

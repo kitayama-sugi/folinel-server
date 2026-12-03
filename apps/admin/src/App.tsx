@@ -1,68 +1,62 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { useState, useSyncExternalStore } from "react"
 import { AdminSession } from "@/components/admin-session"
 import { LoginForm } from "@/components/login-form"
-import { useTheme } from "@/components/theme-provider"
-import { Button } from "@/components/ui/button"
-import { authClient } from "@/lib/auth-client"
-import { authErrorMessage } from "@/lib/auth-errors"
+import { Appearance } from "@/components/appearance"
+import { getToken, subscribeToken } from "@/lib/credentials"
 
-export function App() {
-  const { data: session, isPending, error, refetch } = authClient.useSession()
-  const { theme, setTheme } = useTheme()
-
+function AuthenticatedApp() {
+  const [client] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: { retry: false, staleTime: 15_000 },
+          mutations: { retry: false },
+        },
+      })
+  )
   return (
-    <div className="min-h-svh">
-      <header className="border-b">
-        <div className="mx-auto flex min-h-18 max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-3 sm:px-8">
-          <div className="flex items-center gap-3">
-            <span className="text-lg font-semibold tracking-tight">
-              Folinel
-            </span>
-            <span className="border-l pl-3 text-sm text-muted-foreground">
-              管理后台
-            </span>
-          </div>
-          <select
-            aria-label="外观"
-            value={theme}
-            onChange={(event) => {
-              const value = event.target.value
-              if (value === "system" || value === "light" || value === "dark")
-                setTheme(value)
-            }}
-            className="h-11 rounded-lg border bg-background px-3 text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-          >
-            <option value="system">跟随系统</option>
-            <option value="light">浅色外观</option>
-            <option value="dark">深色外观</option>
-          </select>
-        </div>
+    <QueryClientProvider client={client}>
+      <AdminSession />
+    </QueryClientProvider>
+  )
+}
+export default function App() {
+  const token = useSyncExternalStore(subscribeToken, getToken)
+  if (token) return <AuthenticatedApp key={token} />
+  return (
+    <div className="login-layout">
+      <header className="login-header">
+        <a href="/" className="brand">
+          <span className="brand-mark">f</span>
+          <span>
+            folinel<span className="brand-caption">管理工作台</span>
+          </span>
+        </a>
+        <Appearance />
       </header>
-      <main className="mx-auto max-w-6xl px-5 sm:px-8">
-        {isPending ? (
-          <p
-            role="status"
-            className="py-20 text-center text-sm text-muted-foreground"
-          >
-            正在恢复会话…
+      <main className="login-main">
+        <div className="login-intro">
+          <span className="eyebrow">FOLINEL CONSOLE</span>
+          <h1>
+            让每一份专注，
+            <br />
+            都有序发生。
+          </h1>
+          <p>
+            管理账号、会员与服务配置。
+            <br />
+            一个清晰、安静的工作空间。
           </p>
-        ) : error ? (
-          <section className="mx-auto max-w-sm space-y-6 py-16">
-            <h1 className="text-2xl font-semibold">连接暂时中断</h1>
-            <p role="alert" className="text-sm text-muted-foreground">
-              {authErrorMessage(error)}
-            </p>
-            <Button className="h-11" onClick={() => void refetch()}>
-              重试
-            </Button>
-          </section>
-        ) : session ? (
-          <AdminSession session={session} />
-        ) : (
+          <span className="login-rule" />
+        </div>
+        <div className="login-card">
           <LoginForm />
-        )}
+        </div>
       </main>
+      <footer className="login-footer">
+        Folinel 管理后台<span>仅限授权管理账号访问</span>
+      </footer>
     </div>
   )
 }
-
-export default App

@@ -31,23 +31,19 @@ export function validMembershipDate(date: Date) {
     date.getUTCFullYear() <= 9999
   );
 }
-export function assertCodeRow(code: CodeRow) {
-  const limited = code.plan === 'pro' || code.plan === 'max';
+export function assertCodeRow(
+  code: CodeRow,
+): asserts code is CodeRow & { plan: 'pro'; durationDays: number } {
   if (
     !/^[a-f0-9]{64}$/.test(code.codeHash) ||
     !/^[A-F0-9]{4}$/.test(code.codeSuffix) ||
     !validMembershipDate(code.createdAt) ||
     (code.expiresAt && !validMembershipDate(code.expiresAt)) ||
-    !(limited
-      ? Number.isInteger(code.durationDays) &&
-        (code.durationDays ?? 0) >= 1 &&
-        (code.durationDays ?? 0) <= 3650 &&
-        code.giftPoints === null
-      : code.plan === 'lifetime' &&
-        code.durationDays === null &&
-        Number.isInteger(code.giftPoints) &&
-        (code.giftPoints ?? 0) >= 1 &&
-        (code.giftPoints ?? 0) <= 1_000_000)
+    code.plan !== 'pro' ||
+    !Number.isInteger(code.durationDays) ||
+    (code.durationDays ?? 0) < 1 ||
+    (code.durationDays ?? 0) > 3650 ||
+    code.giftPoints !== null
   )
     throw new Error('兑换码规则或时间记录异常。');
   if (code.disabledAt) {
@@ -67,10 +63,8 @@ export function assertCodeRow(code: CodeRow) {
       !validMembershipDate(code.redeemedAt) ||
       !code.redeemedByUserId ||
       code.redeemedAt.getTime() < code.createdAt.getTime() ||
-      (limited
-        ? !code.redeemedExpiresAt ||
-          !validMembershipDate(code.redeemedExpiresAt)
-        : code.redeemedExpiresAt !== null)
+      !code.redeemedExpiresAt ||
+      !validMembershipDate(code.redeemedExpiresAt)
     )
       throw new Error('兑换码核销记录异常。');
   } else if (code.redeemedByUserId !== null || code.redeemedExpiresAt !== null)
@@ -92,7 +86,6 @@ export function codeView(code: CodeRow, now: Date) {
     codeSuffix: code.codeSuffix,
     plan: code.plan,
     durationDays: code.durationDays,
-    giftPoints: code.giftPoints,
     expiresAt: code.expiresAt?.toISOString() ?? null,
     createdAt: code.createdAt.toISOString(),
     createdByUserId: code.createdByUserId,

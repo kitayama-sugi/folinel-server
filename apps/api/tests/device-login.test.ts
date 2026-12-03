@@ -9,13 +9,13 @@ import {
 const now = Date.parse('2026-11-27T12:00:00.000Z');
 
 describe('登录设备额度与受保护安装凭据', () => {
-  it('免费账号限制一台，不依赖账号角色', () => {
-    expect(deviceLimitFor([], now)).toBe(1);
+  it('免费账号限制两台，不依赖账号角色', () => {
+    expect(deviceLimitFor([], now)).toBe(2);
   });
-  it.each([-1, 0])('Pro 期限相对当前为 %i 毫秒时恢复免费一台', (offset) => {
+  it.each([-1, 0])('Pro 期限相对当前为 %i 毫秒时恢复免费两台', (offset) => {
     expect(
       deviceLimitFor([{ plan: 'pro', expiresAt: new Date(now + offset) }], now),
-    ).toBe(1);
+    ).toBe(2);
   });
   it('有效 Pro 不限，不把 Max 当成已启用的设备权益', () => {
     expect(
@@ -23,9 +23,9 @@ describe('登录设备额度与受保护安装凭据', () => {
     ).toBeNull();
     expect(
       deviceLimitFor([{ plan: 'max', expiresAt: new Date(now + 60_000) }], now),
-    ).toBe(1);
+    ).toBe(2);
   });
-  it('Lifetime 永久不限，不受 Pro 到期或 Max 并存覆盖', () => {
+  it('历史Lifetime／Max不增加额度，Pro到期即为Free', () => {
     expect(
       deviceLimitFor(
         [
@@ -35,14 +35,14 @@ describe('登录设备额度与受保护安装凭据', () => {
         ],
         now,
       ),
-    ).toBeNull();
+    ).toBe(2);
   });
   it('异常会员日期不能默认为无限设备', () => {
     expect(() =>
       deviceLimitFor([{ plan: 'pro', expiresAt: null }], now),
     ).toThrow('设备额度的会员数据异常。');
     expect(() =>
-      deviceLimitFor([{ plan: 'lifetime', expiresAt: new Date(now) }], now),
+      deviceLimitFor([{ plan: 'pro', expiresAt: new Date(Number.NaN) }], now),
     ).toThrow('设备额度的会员数据异常。');
   });
   it('随机秘密使用 32 字节标准加密随机数，哈希与原文分开', () => {

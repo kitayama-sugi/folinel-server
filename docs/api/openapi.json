@@ -169,7 +169,7 @@
           },
           "token": {
             "type": "string",
-            "description": "会话记录中的原始令牌。发送 Bearer 请求时使用密码登录或注册确认响应头中的 `set-auth-token` 值。"
+            "description": "会话记录中的原始令牌。发送 Bearer 请求时使用密码登录／注册确认的 `set-auth-token`，或扫码领取响应的 `data.token`。"
           },
           "createdAt": {
             "type": "string",
@@ -326,6 +326,62 @@
           "updatedAt"
         ],
         "description": "服务端保存的临时验证记录，用于邮箱验证码等验证流程。"
+      },
+      "DeviceCode": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "readOnly": true,
+            "description": "授权请求的内部标识，仅用于关联与审计。"
+          },
+          "deviceCode": {
+            "type": "string",
+            "description": "仅发起桌面保存的私有码，不进入二维码、URL 或日志。"
+          },
+          "userCode": {
+            "type": "string",
+            "description": "手机扫描的随机授权码，不能单独领取桌面会话。"
+          },
+          "userId": {
+            "type": "string",
+            "description": "关联用户的唯一标识。"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "记录的过期时间。"
+          },
+          "status": {
+            "type": "string",
+            "description": "请求状态：pending、approved 或 denied。"
+          },
+          "lastPolledAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "上次轮询时间，用于持久校验轮询间隔。"
+          },
+          "pollingInterval": {
+            "type": "number",
+            "description": "轮询间隔，内部存储单位为毫秒。"
+          },
+          "clientId": {
+            "type": "string",
+            "description": "服务端固定的 Folinel 桌面客户端标识。"
+          },
+          "scope": {
+            "type": "string",
+            "description": "官方插件预留字段，本项目不接受客户端指定。"
+          }
+        },
+        "required": [
+          "id",
+          "deviceCode",
+          "userCode",
+          "expiresAt",
+          "status"
+        ],
+        "description": "服务端保存的临时扫码授权记录，公开接口仅返回扫码契约的投影。"
       }
     },
     "securitySchemes": {
@@ -1048,7 +1104,7 @@
         "tags": [
           "认证"
         ],
-        "description": "提交邮箱、六位 OTP 和客户端暂存的初始密码，不使用流程 ID。验证成功后才复用库创建／验证账号、清除旧不可信登录方式并设置本次密码；OTP、密码、设备关联、会话和审计同事务提交后返回 Bearer，直接进入应用。新安装省略 X-Device-Token，成功仅在 Set-Device-Token 头发布设备凭据；带现有凭据时验证其账号归属。免费最多 1 台，有效 Pro／Lifetime 不限，已验证账号不可通过此入口覆盖密码，失败不发布任何凭据。",
+        "description": "提交邮箱、六位 OTP 和客户端暂存的初始密码，不使用流程 ID。验证成功后才复用库创建／验证账号、清除旧不可信登录方式并设置本次密码；OTP、密码、设备关联、会话和审计同事务提交后返回 Bearer，直接进入应用。新安装省略 X-Device-Token，成功仅在 Set-Device-Token 头发布设备凭据；带现有凭据时验证其账号归属。免费最多 2 台，有效 Pro 不限，已验证账号不可通过此入口覆盖密码，失败不发布任何凭据。",
         "parameters": [
           {
             "name": "x-device-token",
@@ -2219,6 +2275,2044 @@
                           "enum": [
                             "INTERNAL_SERVER_ERROR"
                           ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/qr-login/requests": {
+      "post": {
+        "operationId": "createQrLogin",
+        "tags": [
+          "扫码登录"
+        ],
+        "description": "桌面申请5分钟有效的登录请求。二维码仅编码verificationUri，私有deviceCode留在桌面内存。固定Folinel桌面客户端，不能预指定用户／角色／scope。每进程每分钟30次，清理过期请求，最多1000个有效请求。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "properties": {},
+                "required": []
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "properties": {},
+                "required": []
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "properties": {},
+                "required": []
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deviceCode": {
+                          "pattern": "^[a-zA-Z0-9]{40}$",
+                          "description": "仅发起桌面持有的秘密，不能放入二维码、URL或日志。",
+                          "type": "string"
+                        },
+                        "userCode": {
+                          "pattern": "^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{32}$",
+                          "type": "string"
+                        },
+                        "verificationUri": {
+                          "description": "固定 folinel://login/qr 深链接，二维码只含 user_code。",
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "expiresIn": {
+                          "type": "number",
+                          "const": 300
+                        },
+                        "interval": {
+                          "type": "number",
+                          "const": 5
+                        }
+                      },
+                      "required": [
+                        "deviceCode",
+                        "userCode",
+                        "verificationUri",
+                        "expiresAt",
+                        "expiresIn",
+                        "interval"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "INVALID_JSON"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "UNAUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "FORBIDDEN",
+                            "EMAIL_NOT_VERIFIED",
+                            "QR_LOGIN_CLAIMED",
+                            "QR_LOGIN_DENIED",
+                            "QR_LOGIN_APPROVAL_INVALID",
+                            "DEVICE_CREDENTIAL_INVALID"
+                          ],
+                          "type": "string",
+                          "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "QR_LOGIN_INVALID"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "QR_LOGIN_PROCESSED",
+                            "DEVICE_LIMIT_REACHED"
+                          ],
+                          "type": "string",
+                          "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Response for status 410",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "QR_LOGIN_EXPIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Response for status 422",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "INVALID_REQUEST"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Response for status 429",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "pattern": "^[1-9][0-9]*$",
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "RATE_LIMITED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Response for status 500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "INTERNAL_SERVER_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/qr-login/poll": {
+      "post": {
+        "operationId": "pollQrLogin",
+        "tags": [
+          "扫码登录"
+        ],
+        "description": "桌面持私有deviceCode每5秒轮询；已知码由库持久限制间隔，额外每进程每分钟600次。批准后重新验证手机授权及Free两台／有效Pro不限，原子消费码并创建绑定桌面会话；同安装可带X-Device-Token。提交后才发布Bearer和Set-Device-Token，手机保持登录。失败不泄露凭据；成功重放404，响应丢失需重新扫码。",
+        "parameters": [
+          {
+            "name": "x-device-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "pattern": "^DEV-[a-f0-9]{64}$",
+              "writeOnly": true,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "properties": {
+                  "deviceCode": {
+                    "pattern": "^[a-zA-Z0-9]{40}$",
+                    "writeOnly": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "deviceCode"
+                ]
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "properties": {
+                  "deviceCode": {
+                    "pattern": "^[a-zA-Z0-9]{40}$",
+                    "writeOnly": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "deviceCode"
+                ]
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "properties": {
+                  "deviceCode": {
+                    "pattern": "^[a-zA-Z0-9]{40}$",
+                    "writeOnly": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "deviceCode"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "headers": {
+              "set-device-token": {
+                "schema": {
+                  "pattern": "^DEV-[a-f0-9]{64}$",
+                  "description": "仅 authorized 且事务已提交时返回；保存为该账号桌面安装凭据。",
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "type": "string",
+                              "const": "pending"
+                            },
+                            "interval": {
+                              "type": "number",
+                              "const": 5
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "interval"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "type": "string",
+                              "const": "authorized"
+                            },
+                            "token": {
+                              "type": "string"
+                            },
+                            "expiresIn": {
+                              "minimum": 1,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "token",
+                            "expiresIn"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "INVALID_JSON"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "UNAUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "FORBIDDEN",
+                            "EMAIL_NOT_VERIFIED",
+                            "QR_LOGIN_CLAIMED",
+                            "QR_LOGIN_DENIED",
+                            "QR_LOGIN_APPROVAL_INVALID",
+                            "DEVICE_CREDENTIAL_INVALID"
+                          ],
+                          "type": "string",
+                          "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "QR_LOGIN_INVALID"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "QR_LOGIN_PROCESSED",
+                            "DEVICE_LIMIT_REACHED"
+                          ],
+                          "type": "string",
+                          "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Response for status 410",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "QR_LOGIN_EXPIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Response for status 422",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "INVALID_REQUEST"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Response for status 429",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "pattern": "^[1-9][0-9]*$",
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "RATE_LIMITED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Response for status 500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "INTERNAL_SERVER_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/qr-login/review": {
+      "post": {
+        "operationId": "reviewQrLogin",
+        "tags": [
+          "扫码登录"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "已登录手机以原有效绑定Bearer查看二维码请求；首次查看绑定当前账号。返回待授权客户端和过期时间，其他账号不能接管。扫码后必须展示核对与确认界面，不能自动批准；手机操作每用户每分钟30次。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "properties": {
+                  "userCode": {
+                    "pattern": "^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{32}$",
+                    "writeOnly": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "userCode"
+                ]
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "properties": {
+                  "userCode": {
+                    "pattern": "^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{32}$",
+                    "writeOnly": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "userCode"
+                ]
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "properties": {
+                  "userCode": {
+                    "pattern": "^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{32}$",
+                    "writeOnly": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "userCode"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "userCode": {
+                          "pattern": "^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{32}$",
+                          "type": "string"
+                        },
+                        "clientName": {
+                          "type": "string",
+                          "const": "Folinel 桌面端"
+                        },
+                        "status": {
+                          "enum": [
+                            "pending",
+                            "approved",
+                            "denied"
+                          ],
+                          "type": "string",
+                          "~elyTyp": 9
+                        },
+                        "expiresAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "userCode",
+                        "clientName",
+                        "status",
+                        "expiresAt"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "INVALID_JSON"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "UNAUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "FORBIDDEN",
+                            "EMAIL_NOT_VERIFIED",
+                            "QR_LOGIN_CLAIMED",
+                            "QR_LOGIN_DENIED",
+                            "QR_LOGIN_APPROVAL_INVALID",
+                            "DEVICE_CREDENTIAL_INVALID"
+                          ],
+                          "type": "string",
+                          "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "QR_LOGIN_INVALID"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "QR_LOGIN_PROCESSED",
+                            "DEVICE_LIMIT_REACHED"
+                          ],
+                          "type": "string",
+                          "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Response for status 410",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "QR_LOGIN_EXPIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Response for status 422",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "INVALID_REQUEST"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Response for status 429",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "pattern": "^[1-9][0-9]*$",
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "RATE_LIMITED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Response for status 500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "INTERNAL_SERVER_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/qr-login/approve": {
+      "post": {
+        "operationId": "approveQrLogin",
+        "tags": [
+          "扫码登录"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "手机用户明确确认后调用；须先查看并绑定同账号，记录当前批准会话，批准与审计同事务。批准不占用设备名额；桌面领取时复核手机会话、账号状态和设备额度。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "properties": {
+                  "userCode": {
+                    "pattern": "^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{32}$",
+                    "writeOnly": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "userCode"
+                ]
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "properties": {
+                  "userCode": {
+                    "pattern": "^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{32}$",
+                    "writeOnly": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "userCode"
+                ]
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "properties": {
+                  "userCode": {
+                    "pattern": "^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{32}$",
+                    "writeOnly": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "userCode"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "const": "approved"
+                        }
+                      },
+                      "required": [
+                        "status"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "INVALID_JSON"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "UNAUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "FORBIDDEN",
+                            "EMAIL_NOT_VERIFIED",
+                            "QR_LOGIN_CLAIMED",
+                            "QR_LOGIN_DENIED",
+                            "QR_LOGIN_APPROVAL_INVALID",
+                            "DEVICE_CREDENTIAL_INVALID"
+                          ],
+                          "type": "string",
+                          "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "QR_LOGIN_INVALID"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "QR_LOGIN_PROCESSED",
+                            "DEVICE_LIMIT_REACHED"
+                          ],
+                          "type": "string",
+                          "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Response for status 410",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "QR_LOGIN_EXPIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Response for status 422",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "INVALID_REQUEST"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Response for status 429",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "pattern": "^[1-9][0-9]*$",
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "RATE_LIMITED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Response for status 500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "INTERNAL_SERVER_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/qr-login/deny": {
+      "post": {
+        "operationId": "denyQrLogin",
+        "tags": [
+          "扫码登录"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "手机拒绝已查看且属于当前账号的待处理请求；拒绝与审计同事务，桌面不能领取会话。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "properties": {
+                  "userCode": {
+                    "pattern": "^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{32}$",
+                    "writeOnly": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "userCode"
+                ]
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "properties": {
+                  "userCode": {
+                    "pattern": "^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{32}$",
+                    "writeOnly": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "userCode"
+                ]
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "properties": {
+                  "userCode": {
+                    "pattern": "^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{32}$",
+                    "writeOnly": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "userCode"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "const": "denied"
+                        }
+                      },
+                      "required": [
+                        "status"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "INVALID_JSON"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "UNAUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "FORBIDDEN",
+                            "EMAIL_NOT_VERIFIED",
+                            "QR_LOGIN_CLAIMED",
+                            "QR_LOGIN_DENIED",
+                            "QR_LOGIN_APPROVAL_INVALID",
+                            "DEVICE_CREDENTIAL_INVALID"
+                          ],
+                          "type": "string",
+                          "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "QR_LOGIN_INVALID"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "QR_LOGIN_PROCESSED",
+                            "DEVICE_LIMIT_REACHED"
+                          ],
+                          "type": "string",
+                          "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Response for status 410",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "QR_LOGIN_EXPIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Response for status 422",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "INVALID_REQUEST"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Response for status 429",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "pattern": "^[1-9][0-9]*$",
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "RATE_LIMITED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Response for status 500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "INTERNAL_SERVER_ERROR"
                         },
                         "message": {
                           "type": "string"
@@ -12576,7 +14670,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "有效、已验证且未停用的本人Bearer，只读查询Pro／Max／Lifetime三项方案及一次赠点总额。限时方案各自计时、买断永久且可共存；不按等级授予全部权益；设备限制由登录／认证流程执行，此查询不触发云端同步或 AI 消费，不刷新会话。",
+        "description": "有效、已验证且未停用的本人Bearer，只读查询Pro状态与到期时间，数组固定一项。没有有效Pro即为Free，最多两台设备；有效Pro不限。设备限制由登录／认证流程执行，不刷新会话。",
         "responses": {
           "200": {
             "description": "Response for status 200",
@@ -12592,19 +14686,15 @@
                           "type": "string"
                         },
                         "memberships": {
-                          "minItems": 3,
-                          "maxItems": 3,
+                          "minItems": 1,
+                          "maxItems": 1,
                           "type": "array",
                           "items": {
                             "type": "object",
                             "properties": {
                               "plan": {
                                 "type": "string",
-                                "enum": [
-                                  "pro",
-                                  "max",
-                                  "lifetime"
-                                ]
+                                "const": "pro"
                               },
                               "active": {
                                 "type": "boolean"
@@ -12625,18 +14715,11 @@
                               "expiresAt"
                             ]
                           }
-                        },
-                        "giftedPoints": {
-                          "minimum": 0,
-                          "maximum": 1000000,
-                          "description": "一次买断赠点总额；本轮没有实现AI扣点或充值。",
-                          "type": "integer"
                         }
                       },
                       "required": [
                         "userId",
-                        "memberships",
-                        "giftedPoints"
+                        "memberships"
                       ]
                     }
                   },
@@ -12799,7 +14882,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "三角色仅给登录本人核销，不信客户端用户ID／方案／额度。Pro／Max各自按固定24小时天数叠加，买断可共存且只赠一次点数；已有买断不能消费另一张买断码。同码本人重试幂等并返回当前会员信息，他人已用／未知／停用／过期统一409。核销、会员、赠点、成功审计同事务，失败回滚；每用户每进程60秒最多10次格式有效且符合资格尝试，429带Retry-After。无密码／近期登录要求，不修改角色或会话，不实现AI消费／设备限制／同步。",
+        "description": "三角色仅给登录本人核销，不信客户端用户ID／方案／额度。仅接受Pro码，按max(当前时间,原到期时间)叠加固定24小时天数。同码本人重试幂等并返回当前会员信息，他人已用／未知／停用／过期统一409。核销、会员、成功审计同事务，失败回滚；每用户每进程60秒最多10次格式有效且符合资格尝试，429带Retry-After。无密码／近期登录要求，不修改角色或会话，设备额度由登录／认证流程执行。",
         "requestBody": {
           "required": true,
           "content": {
@@ -12871,19 +14954,15 @@
                           "type": "string"
                         },
                         "memberships": {
-                          "minItems": 3,
-                          "maxItems": 3,
+                          "minItems": 1,
+                          "maxItems": 1,
                           "type": "array",
                           "items": {
                             "type": "object",
                             "properties": {
                               "plan": {
                                 "type": "string",
-                                "enum": [
-                                  "pro",
-                                  "max",
-                                  "lifetime"
-                                ]
+                                "const": "pro"
                               },
                               "active": {
                                 "type": "boolean"
@@ -12905,12 +14984,6 @@
                             ]
                           }
                         },
-                        "giftedPoints": {
-                          "minimum": 0,
-                          "maximum": 1000000,
-                          "description": "一次买断赠点总额；本轮没有实现AI扣点或充值。",
-                          "type": "integer"
-                        },
                         "codeId": {
                           "type": "string",
                           "format": "uuid"
@@ -12922,7 +14995,6 @@
                       "required": [
                         "userId",
                         "memberships",
-                        "giftedPoints",
                         "codeId",
                         "replayed"
                       ]
@@ -13050,8 +15122,7 @@
                       "properties": {
                         "code": {
                           "enum": [
-                            "REDEMPTION_CODE_UNAVAILABLE",
-                            "LIFETIME_ALREADY_OWNED"
+                            "REDEMPTION_CODE_UNAVAILABLE"
                           ],
                           "type": "string",
                           "~elyTyp": 9
@@ -16456,7 +18527,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "管理员仅普通目标，超管只读三角色。会员与角色独立，查询同一只读快照、无会员为三个未持有方案；不修改会员／赠点或现有十一字段用户详情，不刷新会话。",
+        "description": "管理员仅普通目标，超管只读三角色。会员与角色独立，查询同一只读快照、无有效Pro即为Free；不修改会员或现有十一字段用户详情，不刷新会话。",
         "parameters": [
           {
             "name": "userId",
@@ -16485,19 +18556,15 @@
                           "type": "string"
                         },
                         "memberships": {
-                          "minItems": 3,
-                          "maxItems": 3,
+                          "minItems": 1,
+                          "maxItems": 1,
                           "type": "array",
                           "items": {
                             "type": "object",
                             "properties": {
                               "plan": {
                                 "type": "string",
-                                "enum": [
-                                  "pro",
-                                  "max",
-                                  "lifetime"
-                                ]
+                                "const": "pro"
                               },
                               "active": {
                                 "type": "boolean"
@@ -16518,18 +18585,11 @@
                               "expiresAt"
                             ]
                           }
-                        },
-                        "giftedPoints": {
-                          "minimum": 0,
-                          "maximum": 1000000,
-                          "description": "一次买断赠点总额；本轮没有实现AI扣点或充值。",
-                          "type": "integer"
                         }
                       },
                       "required": [
                         "userId",
-                        "memberships",
-                        "giftedPoints"
+                        "memberships"
                       ]
                     }
                   },
@@ -16727,238 +18787,115 @@
             "bearerAuth": []
           }
         ],
-        "description": "仅超管批量生成1–100张随机单次码。Pro／Max输入1–3650天，买断输入1–1000000赠点；码期限可选且需晚于当前时间。整批码与创建审计同事务，原文只在成功提交后返回，数据库仅存哈希及末四位。每超管每进程60秒最多3次有效且符合资格尝试；响应丢失不能重查原文，不开放自定义码或支付。",
+        "description": "仅超管批量生成1–100张随机单次码。仅Pro，输入1–3650天；码期限可选且需晚于当前时间。整批码与创建审计同事务，原文只在成功提交后返回，数据库仅存哈希及末四位。每超管每进程60秒最多3次有效且符合资格尝试；响应丢失不能重查原文，不开放自定义码或支付。",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "anyOf": [
-                  {
-                    "additionalProperties": false,
-                    "type": "object",
-                    "properties": {
-                      "count": {
-                        "minimum": 1,
-                        "maximum": 100,
-                        "default": 1,
-                        "type": "integer"
-                      },
-                      "expiresAt": {
-                        "nullable": true,
-                        "~elyTyp": 7,
-                        "type": [
-                          "string",
-                          "null"
-                        ],
-                        "format": "date-time"
-                      },
-                      "plan": {
-                        "type": "string",
-                        "enum": [
-                          "pro",
-                          "max"
-                        ]
-                      },
-                      "durationDays": {
-                        "minimum": 1,
-                        "maximum": 3650,
-                        "type": "integer"
-                      }
-                    },
-                    "required": [
-                      "plan",
-                      "durationDays"
-                    ]
+                "additionalProperties": false,
+                "type": "object",
+                "properties": {
+                  "count": {
+                    "minimum": 1,
+                    "maximum": 100,
+                    "default": 1,
+                    "type": "integer"
                   },
-                  {
-                    "additionalProperties": false,
-                    "type": "object",
-                    "properties": {
-                      "count": {
-                        "minimum": 1,
-                        "maximum": 100,
-                        "default": 1,
-                        "type": "integer"
-                      },
-                      "expiresAt": {
-                        "nullable": true,
-                        "~elyTyp": 7,
-                        "type": [
-                          "string",
-                          "null"
-                        ],
-                        "format": "date-time"
-                      },
-                      "plan": {
-                        "type": "string",
-                        "const": "lifetime"
-                      },
-                      "giftPoints": {
-                        "minimum": 1,
-                        "maximum": 1000000,
-                        "type": "integer"
-                      }
-                    },
-                    "required": [
-                      "plan",
-                      "giftPoints"
-                    ]
+                  "expiresAt": {
+                    "nullable": true,
+                    "~elyTyp": 7,
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "plan": {
+                    "type": "string",
+                    "const": "pro"
+                  },
+                  "durationDays": {
+                    "minimum": 1,
+                    "maximum": 3650,
+                    "type": "integer"
                   }
+                },
+                "required": [
+                  "plan",
+                  "durationDays"
                 ]
               }
             },
             "application/x-www-form-urlencoded": {
               "schema": {
-                "anyOf": [
-                  {
-                    "additionalProperties": false,
-                    "type": "object",
-                    "properties": {
-                      "count": {
-                        "minimum": 1,
-                        "maximum": 100,
-                        "default": 1,
-                        "type": "integer"
-                      },
-                      "expiresAt": {
-                        "nullable": true,
-                        "~elyTyp": 7,
-                        "type": [
-                          "string",
-                          "null"
-                        ],
-                        "format": "date-time"
-                      },
-                      "plan": {
-                        "type": "string",
-                        "enum": [
-                          "pro",
-                          "max"
-                        ]
-                      },
-                      "durationDays": {
-                        "minimum": 1,
-                        "maximum": 3650,
-                        "type": "integer"
-                      }
-                    },
-                    "required": [
-                      "plan",
-                      "durationDays"
-                    ]
+                "additionalProperties": false,
+                "type": "object",
+                "properties": {
+                  "count": {
+                    "minimum": 1,
+                    "maximum": 100,
+                    "default": 1,
+                    "type": "integer"
                   },
-                  {
-                    "additionalProperties": false,
-                    "type": "object",
-                    "properties": {
-                      "count": {
-                        "minimum": 1,
-                        "maximum": 100,
-                        "default": 1,
-                        "type": "integer"
-                      },
-                      "expiresAt": {
-                        "nullable": true,
-                        "~elyTyp": 7,
-                        "type": [
-                          "string",
-                          "null"
-                        ],
-                        "format": "date-time"
-                      },
-                      "plan": {
-                        "type": "string",
-                        "const": "lifetime"
-                      },
-                      "giftPoints": {
-                        "minimum": 1,
-                        "maximum": 1000000,
-                        "type": "integer"
-                      }
-                    },
-                    "required": [
-                      "plan",
-                      "giftPoints"
-                    ]
+                  "expiresAt": {
+                    "nullable": true,
+                    "~elyTyp": 7,
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "plan": {
+                    "type": "string",
+                    "const": "pro"
+                  },
+                  "durationDays": {
+                    "minimum": 1,
+                    "maximum": 3650,
+                    "type": "integer"
                   }
+                },
+                "required": [
+                  "plan",
+                  "durationDays"
                 ]
               }
             },
             "multipart/form-data": {
               "schema": {
-                "anyOf": [
-                  {
-                    "additionalProperties": false,
-                    "type": "object",
-                    "properties": {
-                      "count": {
-                        "minimum": 1,
-                        "maximum": 100,
-                        "default": 1,
-                        "type": "integer"
-                      },
-                      "expiresAt": {
-                        "nullable": true,
-                        "~elyTyp": 7,
-                        "type": [
-                          "string",
-                          "null"
-                        ],
-                        "format": "date-time"
-                      },
-                      "plan": {
-                        "type": "string",
-                        "enum": [
-                          "pro",
-                          "max"
-                        ]
-                      },
-                      "durationDays": {
-                        "minimum": 1,
-                        "maximum": 3650,
-                        "type": "integer"
-                      }
-                    },
-                    "required": [
-                      "plan",
-                      "durationDays"
-                    ]
+                "additionalProperties": false,
+                "type": "object",
+                "properties": {
+                  "count": {
+                    "minimum": 1,
+                    "maximum": 100,
+                    "default": 1,
+                    "type": "integer"
                   },
-                  {
-                    "additionalProperties": false,
-                    "type": "object",
-                    "properties": {
-                      "count": {
-                        "minimum": 1,
-                        "maximum": 100,
-                        "default": 1,
-                        "type": "integer"
-                      },
-                      "expiresAt": {
-                        "nullable": true,
-                        "~elyTyp": 7,
-                        "type": [
-                          "string",
-                          "null"
-                        ],
-                        "format": "date-time"
-                      },
-                      "plan": {
-                        "type": "string",
-                        "const": "lifetime"
-                      },
-                      "giftPoints": {
-                        "minimum": 1,
-                        "maximum": 1000000,
-                        "type": "integer"
-                      }
-                    },
-                    "required": [
-                      "plan",
-                      "giftPoints"
-                    ]
+                  "expiresAt": {
+                    "nullable": true,
+                    "~elyTyp": 7,
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "plan": {
+                    "type": "string",
+                    "const": "pro"
+                  },
+                  "durationDays": {
+                    "minimum": 1,
+                    "maximum": 3650,
+                    "type": "integer"
                   }
+                },
+                "required": [
+                  "plan",
+                  "durationDays"
                 ]
               }
             }
@@ -17273,11 +19210,7 @@
             "required": false,
             "schema": {
               "type": "string",
-              "enum": [
-                "pro",
-                "max",
-                "lifetime"
-              ]
+              "const": "pro"
             }
           },
           {
@@ -17335,31 +19268,12 @@
                               },
                               "plan": {
                                 "type": "string",
-                                "enum": [
-                                  "pro",
-                                  "max",
-                                  "lifetime"
-                                ]
+                                "const": "pro"
                               },
                               "durationDays": {
-                                "nullable": true,
-                                "~elyTyp": 7,
                                 "minimum": 1,
                                 "maximum": 3650,
-                                "type": [
-                                  "integer",
-                                  "null"
-                                ]
-                              },
-                              "giftPoints": {
-                                "nullable": true,
-                                "~elyTyp": 7,
-                                "minimum": 1,
-                                "maximum": 1000000,
-                                "type": [
-                                  "integer",
-                                  "null"
-                                ]
+                                "type": "integer"
                               },
                               "expiresAt": {
                                 "nullable": true,
@@ -17427,7 +19341,6 @@
                               "codeSuffix",
                               "plan",
                               "durationDays",
-                              "giftPoints",
                               "expiresAt",
                               "createdAt",
                               "createdByUserId",
@@ -17659,31 +19572,12 @@
                         },
                         "plan": {
                           "type": "string",
-                          "enum": [
-                            "pro",
-                            "max",
-                            "lifetime"
-                          ]
+                          "const": "pro"
                         },
                         "durationDays": {
-                          "nullable": true,
-                          "~elyTyp": 7,
                           "minimum": 1,
                           "maximum": 3650,
-                          "type": [
-                            "integer",
-                            "null"
-                          ]
-                        },
-                        "giftPoints": {
-                          "nullable": true,
-                          "~elyTyp": 7,
-                          "minimum": 1,
-                          "maximum": 1000000,
-                          "type": [
-                            "integer",
-                            "null"
-                          ]
+                          "type": "integer"
                         },
                         "expiresAt": {
                           "nullable": true,
@@ -17751,7 +19645,6 @@
                         "codeSuffix",
                         "plan",
                         "durationDays",
-                        "giftPoints",
                         "expiresAt",
                         "createdAt",
                         "createdByUserId",
@@ -17957,7 +19850,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "仅超管停用未使用的码（包括过期），需原因且只接受disabled:true。重复停用幂等，不覆盖原原因或重复审计；已用码409，停用不追溯撤销会员／赠点。不开放恢复／删除／改额度，停用与审计同事务。",
+        "description": "仅超管停用未使用的码（包括过期），需原因且只接受disabled:true。重复停用幂等，不覆盖原原因或重复审计；已用码409，停用不追溯撤销会员。不开放恢复／删除／改额度，停用与审计同事务。",
         "parameters": [
           {
             "name": "codeId",
@@ -19480,7 +21373,7 @@
         "tags": [
           "认证"
         ],
-        "description": "使用 Bearer token 或原生 Cookie 查询当前登录用户和会话；未登录时返回空结果。未绑定旧会话需重登；Pro 到期后认证检查保留最近登录 1 台并撤销其余，续费不复活旧会话。",
+        "description": "使用 Bearer token 或原生 Cookie 查询当前登录用户和会话；未登录时返回空结果。未绑定旧会话需重登；Pro 到期后认证检查保留最近登录 2 台并撤销其余，续费不复活旧会话。",
         "operationId": "getSession",
         "security": [
           {
@@ -19816,7 +21709,7 @@
         "tags": [
           "认证"
         ],
-        "description": "使用邮箱和密码登录。新安装省略 X-Device-Token，同设备重登复用此前保存的设备凭据。免费最多 1 台，有效 Pro／Lifetime 不限；超限拒绝新设备，同设备只保留新会话。事务提交后才返回 Cookie、set-auth-token 及 set-device-token，正文保持 Better Auth 原生契约。",
+        "description": "使用邮箱和密码登录。新安装省略 X-Device-Token，同设备重登复用此前保存的设备凭据。免费最多 2 台，有效 Pro 不限；超限拒绝新设备，同设备只保留新会话。事务提交后才返回 Cookie、set-auth-token 及 set-device-token，正文保持 Better Auth 原生契约。",
         "operationId": "signInEmail",
         "security": [],
         "parameters": [
@@ -19984,7 +21877,7 @@
             "description": "请求的资源不存在。"
           },
           "409": {
-            "description": "免费账号已有其他有效登录设备，不自动挤掉旧设备。",
+            "description": "免费账号已有 2 台其他有效登录设备，不自动挤掉旧设备。",
             "content": {
               "application/json": {
                 "schema": {
@@ -20117,7 +22010,7 @@
     },
     {
       "name": "会员",
-      "description": "独立方案、兑换码及一次赠点；响应不缓存，不开放支付或实际权益消费。"
+      "description": "Free／Pro 会员及 Pro 兑换码；Free 最多两台设备，有效 Pro 不限。响应不缓存，不开放支付。"
     }
   ],
   "openapi": "3.1.2"

@@ -25,7 +25,6 @@ nodemailer.createTransport = (() => ({
   },
 })) as typeof nodemailer.createTransport;
 const runtime = await import('../../src/db/sqlite/runtime');
-const { membership } = await import('../../src/db/sqlite/schema');
 const { createApp } = await import('../../src/app');
 const { authHandler } = await import('../../src/auth/config');
 let app: ReturnType<typeof createApp> | undefined;
@@ -85,24 +84,57 @@ try {
     '/api/v1/account/sync-notifications',
   ])
     assert.equal((await send(path, 'GET', undefined, token)).status, 200);
-  // 用隔离库的 Pro 权益建立第二台设备，从真实 HTTP 流接收第一台的修改。
-  const registeredUser = (await registered.json()) as {
-    data: { user: { id: string } };
-  };
-  await runtime.db.transaction((tx) =>
-    tx.insert(membership).values({
-      userId: registeredUser.data.user.id,
-      plan: 'pro',
-      expiresAt: new Date(Date.now() + 86400000),
-    }),
+  // 手机通过扫码授权第二台桌面；真实 Bun HTTP 验证领取后可收 SSE／补拉内容。
+  const requested = await send('/api/v1/auth/qr-login/requests', 'POST', {});
+  assert.equal(requested.status, 200);
+  const qr = (
+    (await requested.json()) as {
+      data: { userCode: string; deviceCode: string; verificationUri: string };
+    }
+  ).data;
+  assert.equal(
+    qr.verificationUri,
+    `folinel://login/qr?user_code=${qr.userCode}`,
   );
-  const desktop = await send('/api/auth/sign-in/email', 'POST', {
+  assert.ok(!qr.verificationUri.includes(qr.deviceCode));
+  for (const action of ['review', 'approve'])
+    assert.equal(
+      (
+        await send(
+          `/api/v1/account/qr-login/${action}`,
+          'POST',
+          { userCode: qr.userCode },
+          token,
+        )
+      ).status,
+      200,
+    );
+  const desktop = await send('/api/v1/auth/qr-login/poll', 'POST', {
+    deviceCode: qr.deviceCode,
+  });
+  assert.equal(desktop.status, 200);
+  assert.match(
+    desktop.headers.get('set-device-token') ?? '',
+    /^DEV-[a-f0-9]{64}$/,
+  );
+  const desktopToken = ((await desktop.json()) as { data: { token: string } })
+    .data.token;
+  assert.ok(desktopToken && desktopToken !== token);
+  assert.equal(
+    (
+      await send('/api/v1/auth/qr-login/poll', 'POST', {
+        deviceCode: qr.deviceCode,
+      })
+    ).status,
+    404,
+  );
+  const third = await send('/api/auth/sign-in/email', 'POST', {
     email,
     password,
   });
-  assert.equal(desktop.status, 200);
-  const desktopToken = desktop.headers.get('set-auth-token');
-  assert.ok(desktopToken && desktopToken !== token);
+  assert.equal(third.status, 409);
+  assert.equal(third.headers.get('set-auth-token'), null);
+  assert.equal(third.headers.get('set-device-token'), null);
   const stream = await fetch(
     `${origin}/api/v1/account/sync-notifications/stream`,
     {

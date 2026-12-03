@@ -33,6 +33,7 @@ describe('SQLite 启动版本检查只读且不自动迁移', () => {
     'delete from __drizzle_migrations where created_at=(select max(created_at) from __drizzle_migrations)',
     "update __drizzle_migrations set hash='wrong'",
     'drop table sync_notification_state',
+    'drop table device_code',
   ])('不完整结构明确拒绝：%s', async (statement) => {
     await store.transaction(async (tx) => {
       await tx.run(sql.raw(statement));
@@ -61,6 +62,7 @@ describe('已有 SQLite 文件显式应用文件夹迁移', () => {
         sql`insert into blocked_email_domain(domain) values ('preserved.test')`,
       );
       for (const table of [
+        'device_code',
         'library_annotation',
         'library_body',
         'library_change',
@@ -73,7 +75,7 @@ describe('已有 SQLite 文件显式应用文件夹迁移', () => {
       ])
         await tx.run(sql`drop table ${sql.identifier(table)}`);
       await tx.run(
-        sql`delete from __drizzle_migrations where created_at in (select created_at from __drizzle_migrations order by created_at desc limit 2)`,
+        sql`delete from __drizzle_migrations where created_at in (select created_at from __drizzle_migrations order by created_at desc limit 3)`,
       );
     });
     await expect(assertSqliteSchemaCurrent(store)).rejects.toThrow();
@@ -106,6 +108,7 @@ it('从 0004 升级保留已有文件夹并为首次补拉建立记录', async (
     id = '12345678-1234-4123-8123-123456789012';
   await store.transaction(async (tx) => {
     for (const table of [
+      'device_code',
       'library_annotation',
       'library_body',
       'library_change',
@@ -117,7 +120,7 @@ it('从 0004 升级保留已有文件夹并为首次补拉建立记录', async (
     ])
       await tx.run(sql`drop table ${sql.identifier(table)}`);
     await tx.run(
-      sql`delete from __drizzle_migrations where created_at=(select max(created_at) from __drizzle_migrations)`,
+      sql`delete from __drizzle_migrations where created_at in (select created_at from __drizzle_migrations order by created_at desc limit 2)`,
     );
     await tx.run(
       sql`insert into user(id,name,email) values ('upgrade','测试','upgrade@example.test')`,
@@ -135,4 +138,44 @@ it('从 0004 升级保留已有文件夹并为首次补拉建立记录', async (
       tx.all(sql`select id,cursor,resource from library_change`),
     ),
   ).toEqual([{ id, cursor: '0009007199254740993', resource: 'folder' }]);
+});
+
+it('从 0005 显式升级扫码表，保留账号、会话、会员与内容库记录', async () => {
+  const path = join(directory, 'api.sqlite');
+  await store.transaction(async (tx) => {
+    await tx.run(sql`drop table device_code`);
+    await tx.run(
+      sql`delete from __drizzle_migrations where created_at=(select max(created_at) from __drizzle_migrations)`,
+    );
+    await tx.run(
+      sql`insert into user(id,name,email,email_verified) values ('qr-upgrade','保留账号','qr-upgrade@example.test',1)`,
+    );
+    await tx.run(
+      sql`insert into session(id,user_id,token,expires_at,updated_at) values ('preserved-session','qr-upgrade','test-only-token',2000000000000,1800000000000)`,
+    );
+    await tx.run(
+      sql`insert into membership(user_id,plan,expires_at) values ('qr-upgrade','pro',2000000000000)`,
+    );
+    await tx.run(
+      sql`insert into library_folder(user_id,id,name,name_key,version) values ('qr-upgrade','12345678-1234-4123-8123-123456789012','保留文件夹','保留文件夹','1')`,
+    );
+  });
+  async function snapshot() {
+    return store.transaction(async (tx) => ({
+      users: await tx.all(sql`select * from user`),
+      sessions: await tx.all(sql`select * from session`),
+      memberships: await tx.all(sql`select * from membership`),
+      folders: await tx.all(sql`select * from library_folder`),
+    }));
+  }
+  const before = await snapshot();
+  await expect(assertSqliteSchemaCurrent(store)).rejects.toThrow();
+  expect(await snapshot()).toEqual(before);
+  expect(await upgradeSqliteDatabase(path)).toBe(true);
+  expect(await upgradeSqliteDatabase(path)).toBe(false);
+  await assertSqliteSchemaCurrent(store);
+  expect(await snapshot()).toEqual(before);
+  expect(
+    await store.transaction((tx) => tx.all(sql`select * from device_code`)),
+  ).toEqual([]);
 });

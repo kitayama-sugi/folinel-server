@@ -1,7 +1,12 @@
 import type { drizzleAdapter } from '@better-auth/drizzle-adapter';
 import type { BetterAuthOptions } from 'better-auth';
 import { APIError } from 'better-auth/api';
-import { bearer, emailOTP, openAPI } from 'better-auth/plugins';
+import {
+  bearer,
+  deviceAuthorization,
+  emailOTP,
+  openAPI,
+} from 'better-auth/plugins';
 import { admin } from 'better-auth/plugins/admin';
 import { captureEmailChangeCode } from '../email/email-change-delivery';
 import { sendRegistrationCode } from '../email/smtp';
@@ -102,6 +107,14 @@ export function createAuthOptions(input: {
     },
     plugins: [
       bearer(),
+      deviceAuthorization({
+        expiresIn: '5m',
+        interval: '5s',
+        deviceCodeLength: 40,
+        userCodeLength: 32,
+        verificationUri: 'folinel://login/qr',
+        validateClient: (clientId) => clientId === 'folinel-desktop',
+      }),
       admin({
         ac: adminAccessControl,
         roles: adminRoles,

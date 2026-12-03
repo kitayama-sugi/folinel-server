@@ -1,5 +1,7 @@
 # API 契约与客户端接入
 
+手机 App 扫码登录桌面使用官方 Better Auth Device Authorization 加项目设备策略：桌面申请／轮询，已登录手机查看／批准／拒绝。五个入口、深链接格式及失败处理见[扫码登录契约](../api-qr-login.md)。
+
 本人内容库使用 `/api/v1/account/library`。写操作统一提交到 `/mutations`，新设备读取 `/snapshot`，收到 SSE 或重连后从 `/changes` 追赶。请求字段、详情路由和并发示例见[内容库契约](../api-library.md)。
 
 
@@ -70,7 +72,7 @@ Better Auth 原生路由遵循配置后的库契约，不包装为项目 `{ data
 
 密码登录及注册确认均可带可选 `X-Device-Token`；新安装省略，成功提交后仅在 `Set-Device-Token` 响应头发布安装凭据，客户端按内部 user ID 安全保存供下次重登复用。原 Bearer 用法与注册成功体保持；不能把公开设备 ID、Cookie、角色、IP 或 User-Agent 当作该凭据。
 
-免费最多 1 台，有效 Pro／Lifetime 不限；Max 暂不纳入设备权益，保留原会员实现和数据。超限新设备为 409 `DEVICE_LIMIT_REACHED`，不自动挤掉旧设备；同设备正确密码重登只保留新会话。错误设备秘密为 403 `DEVICE_CREDENTIAL_INVALID`，密码登录仍使用原生错误体，注册使用项目错误体。旧未绑定会话需重登；Pro 到期后的认证检查保留最近登录 1 台，其余撤销，续费不复活旧 Bearer。
+Free 最多 2 台，有效 Pro 不限；历史 Max／Lifetime 不授予设备权益，存储保留。超限新设备为 409 `DEVICE_LIMIT_REACHED`，不自动挤掉旧设备；同设备正确密码重登只保留新会话。错误设备秘密为 403 `DEVICE_CREDENTIAL_INVALID`，密码登录仍使用原生错误体，注册使用项目错误体。旧未绑定会话需重登；Pro 到期后的认证检查保留最近登录 2 台，其余撤销，续费不复活旧 Bearer。
 
 三角色无额度豁免。前置设备检查独立于原角色／目标和只读业务快照；正常有效状态不改数据，到期／旧会话过渡可能撤销会话并原子审计。业务请求不需要另带设备秘密。新增 `0007`／`0008` 必须显式迁移，部署前需安排客户端保存请求／响应头；本步不改客户端，不提供硬件身份保证。 [流程、边界与验证](../api-device-management.md)
 
@@ -172,7 +174,7 @@ Web 使用 URLSearchParams、Flutter 使用 Uri 的 queryParameters 构造邮箱
 
 ## 会员与兑换码
 
-所有入口使用 Bearer，成功 `{ data: ... }`，响应不缓存、不返回会话凭据。方案固定 `pro`／`max`／`lifetime`，与角色独立，不能按等级大小推导全部权益。
+所有入口使用 Bearer，成功 `{ data: ... }`，响应不缓存、不返回会话凭据。当前仅 Free／Pro，与角色独立。没有有效 Pro 即为 Free。
 
 | 方法与路径 | 权限与行为 |
 | --- | --- |
@@ -184,10 +186,10 @@ Web 使用 URLSearchParams、Flutter 使用 Uri 的 queryParameters 构造邮箱
 | `GET /api/admin/v1/redemption-codes/:codeId` | 仅超管按 UUID 记录 ID 只读，不使用完整秘密作为 URL。 |
 | `PATCH /api/admin/v1/redemption-codes/:codeId/status` | 仅超管，正文 `{ disabled: true, reason }`；只停用未用码，重复幂等，不覆盖原原因。 |
 
-会员返回 `{ userId, memberships: [{ plan, active, expiresAt }], giftedPoints }`，固定 pro／max／lifetime 三项；无记录为 false／null，买断为 true／null。Pro／Max 独立期限，续同类从 max(核销时刻, 原到期时间) 叠加固定 24 小时天数，过期只改变查询计算的 active。Lifetime 永久且可共存，首次赠点不过期；giftedPoints 是一次赠点总额，不是已实现 AI 扣点的钱包余额。
+会员返回 `{ userId, memberships: [{ plan: "pro", active, expiresAt }] }`，数组固定一项，无记录为 false／null，到期为 false／原日期，不再返回赠点。Free 最多两台设备，有效 Pro 不限。续期从 max(核销时刻, 原到期时间) 叠加固定 24 小时天数。
 
-生成正文为 `{ plan: "pro" | "max", durationDays: 1–3650, count?: 1–100, expiresAt?: ISO日期 | null }`，或 `{ plan: "lifetime", giftPoints: 1–1000000, ... }`，时长和赠点互斥。码期限可选，指定时严格晚于当前时刻。完整码仅创建成功时返回一次，输入去首尾空白／转大写后校验，数据库只存 SHA-256 哈希和末四位；列表／详情无原文或哈希。
+生成正文为 `{ plan: "pro", durationDays: 1–3650, count?: 1–100, expiresAt?: ISO日期 | null }`，其它方案返回 422。码期限可选，指定时严格晚于当前时刻。完整码仅创建成功时返回一次，输入去首尾空白／转大写后校验，数据库只存 SHA-256 哈希和末四位；列表／详情无原文、哈希或赠点字段。列表 plan 可省略或为 pro。
 
-核销返回会员状态及 `codeId`／`replayed`。同码本人重试只读当前结果，即使码期限随后已过期也不重复加天数／赠点／审计；别人已用／未知／停用／过期统一 `409 REDEMPTION_CODE_UNAVAILABLE`。已有买断不能消费另一张买断码，返回 `409 LIFETIME_ALREADY_OWNED`。同用户行锁串行不同码，同码行锁保证全局一次核销；核销、会员、赠点、成功审计同事务提交。
+核销返回会员状态及 `codeId`／`replayed`。同码本人重试只读当前结果，即使码期限随后已过期也不重复加天数／审计；别人已用／未知／旧方案／停用／过期统一 `409 REDEMPTION_CODE_UNAVAILABLE`。共享 SQLite 事务队列串行核销，核销、会员、成功审计同事务提交。旧方案存储保留但不参与会员授权，兑换码列表排除旧方案，旧码详情和停用返回 404。
 
-创建每超管每进程 60 秒最多 3 次，核销每用户最多 10 次格式有效且符合资格尝试，失败／本人幂等也计入，429 带整数秒 Retry-After。查询业务只读同一快照，不刷新会话；前置设备认证阶段独立处理到期／旧会话。无效 JSON／参数为 400／422，资格／权限为 401／403，未知 SQL／保存／提交错误为脱敏 500；确认提交断线可能结果不确定，核销可用同码本人幂等重试。不开放人工改会员／点数、代核销、恢复／删除或审计修改，不实现支付／同步／AI 消费。会员迁移 `0005`／`0006` 及设备迁移 `0007`／`0008` 必须显式应用，启动 API 不会迁移。 [完整接口、代码流程与验证](../api-memberships.md)
+创建每超管每进程 60 秒最多 3 次，核销每用户最多 10 次格式有效且符合资格尝试，失败／本人幂等也计入，429 带整数秒 Retry-After。查询业务只读同一快照，不刷新会话；前置设备认证阶段独立处理到期／旧会话。无效 JSON／参数为 400／422，资格／权限为 401／403，未知 SQL／保存／提交错误为脱敏 500；确认提交断线可能结果不确定，核销可用同码本人幂等重试。不开放人工改会员／点数、代核销、恢复／删除或审计修改，不实现支付／同步／AI 消费。本次 Free／Pro 调整无新增迁移；SQLite 库按当前迁移集显式初始化或升级，启动 API 不会迁移。 [完整接口、代码流程与验证](../api-memberships.md)

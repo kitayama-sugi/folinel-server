@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { authClient } from "@/lib/auth-client"
+import { getDeviceToken, saveDeviceToken, setToken } from "@/lib/credentials"
 import { authErrorMessage } from "@/lib/auth-errors"
 
 export function LoginForm({ notice }: { notice?: string }) {
@@ -19,22 +20,34 @@ export function LoginForm({ notice }: { notice?: string }) {
     const fields = new FormData(form)
     setBusy(true)
     setError("")
+    const email = String(fields.get("email")).trim().toLowerCase()
+    const deviceToken = getDeviceToken(email)
+    let authToken: string | null = null
     let retryAfter: string | null = null
     try {
       const result = await authClient.signIn.email(
         {
-          email: String(fields.get("email")).trim().toLowerCase(),
+          email,
           password: String(fields.get("password")),
           rememberMe: true,
         },
         {
+          headers: deviceToken ? { "X-Device-Token": deviceToken } : {},
+          onSuccess: ({ response }) => {
+            authToken = response.headers.get("set-auth-token")
+            const device = response.headers.get("set-device-token")
+            if (device) saveDeviceToken(email, device)
+          },
           onError: ({ response }) => {
             retryAfter = response.headers.get("Retry-After")
           },
         }
       )
       if (result.error) setError(authErrorMessage(result.error, retryAfter))
-      else form.reset()
+      else if (authToken) {
+        form.reset()
+        setToken(authToken)
+      } else setError("登录响应缺少会话凭据，请检查代理响应头。")
     } catch {
       setError("暂时无法连接服务，请稍后重试。")
     } finally {

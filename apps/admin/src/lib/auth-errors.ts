@@ -1,4 +1,21 @@
 const messages: Record<string, string> = {
+  DEVICE_LIMIT_REACHED:
+    "当前账号已达到两台免费设备额度，请先在已登录客户端退出一台设备。",
+  DEVICE_CREDENTIAL_INVALID:
+    "当前浏览器的设备凭据无效，请使用原账号登录或清除此站点的设备记录后重试。",
+  UNAUTHORIZED: "登录已失效，请重新登录。",
+  FORBIDDEN: "当前账号没有执行此操作的权限。",
+  USER_NOT_FOUND: "账号不存在，请刷新列表。",
+  USER_ALREADY_BANNED: "账号已停用，请刷新查看当前状态。",
+  USER_NOT_BANNED: "账号已恢复，请刷新查看当前状态。",
+  SESSION_NOT_FOUND: "会话已失效或已被撤销，请刷新列表。",
+  INVALID_REQUEST: "请检查填写的内容及日期范围。",
+  INVALID_EMAIL_DOMAIN: "请输入域名，不要包含网址、邮箱或通配符。",
+  EMAIL_DOMAIN_ALREADY_BLOCKED: "该域名已在限制列表中。",
+  EMAIL_DOMAIN_NOT_FOUND: "该域名规则已不存在，请刷新列表。",
+  REDEMPTION_CODE_NOT_FOUND: "兑换码不存在，请刷新列表。",
+  REDEMPTION_CODE_ALREADY_DISABLED: "该兑换码已停用。",
+  REDEMPTION_CODE_ALREADY_REDEEMED: "该兑换码已兑换，不能停用。",
   INVALID_EMAIL_OR_PASSWORD: "邮箱或密码不正确。",
   EMAIL_NOT_VERIFIED: "请先完成邮箱验证。",
   BANNED_USER: "此账号已被停用。",
@@ -31,5 +48,11 @@ export function authErrorMessage(
   }
   return typeof code === "string" && Object.hasOwn(messages, code)
     ? messages[code]
-    : "暂时无法连接服务，请稍后重试。"
+    : outer.status === 403
+      ? "当前账号没有执行此操作的权限。"
+      : outer.status === 409
+        ? "数据状态已变化，请刷新列表后重试。"
+        : outer.status === 422
+          ? "请检查填写的内容及日期范围。"
+          : "暂时无法连接服务，请稍后重试。"
 }

@@ -3,11 +3,7 @@ import { t } from 'elysia';
 import { errorResponseModel } from '../../libs/error-model';
 import type { MembershipResult } from './access';
 
-export const membershipPlanModel = t.Union([
-  t.Literal('pro'),
-  t.Literal('max'),
-  t.Literal('lifetime'),
-]);
+export const membershipPlanModel = t.Literal('pro');
 export const nullableDateModel = t.Nullable(t.String({ format: 'date-time' }));
 export const membershipProfileModel = t.Object({
   userId: t.String(),
@@ -17,13 +13,8 @@ export const membershipProfileModel = t.Object({
       active: t.Boolean(),
       expiresAt: nullableDateModel,
     }),
-    { minItems: 3, maxItems: 3 },
+    { minItems: 1, maxItems: 1 },
   ),
-  giftedPoints: t.Integer({
-    minimum: 0,
-    maximum: 1_000_000,
-    description: '一次买断赠点总额；本轮没有实现AI扣点或充值。',
-  }),
 });
 
 export const membershipErrors = {
@@ -52,11 +43,6 @@ const failures = {
     409,
     'REDEMPTION_CODE_ALREADY_REDEEMED',
     '已核销的兑换码不能停用。',
-  ],
-  lifetime_owned: [
-    409,
-    'LIFETIME_ALREADY_OWNED',
-    '当前账号已拥有终身买断，不能重复核销买断码。',
   ],
   limited: [429, 'RATE_LIMITED', '请求过于频繁，请稍后重试。'],
 } as const;

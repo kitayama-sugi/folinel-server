@@ -1,4 +1,5 @@
 import { Elysia, t } from 'elysia';
+import { FREE_DEVICE_LIMIT } from '../../auth/device-policy';
 import type {
   RegistrationFailure,
   RegistrationService,
@@ -50,7 +51,7 @@ const failures = {
   device_limit: [
     409,
     'DEVICE_LIMIT_REACHED',
-    '当前账号最多同时登录 1 台设备，请先退出已有设备。',
+    `当前账号最多同时登录 ${FREE_DEVICE_LIMIT} 台设备，请先退出已有设备。`,
   ],
 } as const;
 
@@ -130,7 +131,7 @@ export function createRegistrationRoutes(service: RegistrationService) {
           summary: 'POST /api/v1/auth/verify-registration',
           tags: ['认证'],
           description:
-            '提交邮箱、六位 OTP 和客户端暂存的初始密码，不使用流程 ID。验证成功后才复用库创建／验证账号、清除旧不可信登录方式并设置本次密码；OTP、密码、设备关联、会话和审计同事务提交后返回 Bearer，直接进入应用。新安装省略 X-Device-Token，成功仅在 Set-Device-Token 头发布设备凭据；带现有凭据时验证其账号归属。免费最多 1 台，有效 Pro／Lifetime 不限，已验证账号不可通过此入口覆盖密码，失败不发布任何凭据。',
+            '提交邮箱、六位 OTP 和客户端暂存的初始密码，不使用流程 ID。验证成功后才复用库创建／验证账号、清除旧不可信登录方式并设置本次密码；OTP、密码、设备关联、会话和审计同事务提交后返回 Bearer，直接进入应用。新安装省略 X-Device-Token，成功仅在 Set-Device-Token 头发布设备凭据；带现有凭据时验证其账号归属。免费最多 2 台，有效 Pro 不限，已验证账号不可通过此入口覆盖密码，失败不发布任何凭据。',
         },
       },
       async ({ body, request }) => {

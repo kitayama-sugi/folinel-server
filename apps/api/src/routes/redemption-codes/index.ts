@@ -43,9 +43,7 @@ export const accountRedemptionRoutes = new Elysia({
         }),
       }),
       400: jsonError,
-      409: errorResponseModel(
-        t.UnionEnum(['REDEMPTION_CODE_UNAVAILABLE', 'LIFETIME_ALREADY_OWNED']),
-      ),
+      409: errorResponseModel(t.UnionEnum(['REDEMPTION_CODE_UNAVAILABLE'])),
       429: membershipLimitModel,
       ...membershipErrors,
     },
@@ -55,7 +53,7 @@ export const accountRedemptionRoutes = new Elysia({
       tags: ['会员'],
       security: [{ bearerAuth: [] }],
       description:
-        '三角色仅给登录本人核销，不信客户端用户ID／方案／额度。Pro／Max各自按固定24小时天数叠加，买断可共存且只赠一次点数；已有买断不能消费另一张买断码。同码本人重试幂等并返回当前会员信息，他人已用／未知／停用／过期统一409。核销、会员、赠点、成功审计同事务，失败回滚；每用户每进程60秒最多10次格式有效且符合资格尝试，429带Retry-After。无密码／近期登录要求，不修改角色或会话，不实现AI消费／设备限制／同步。',
+        '三角色仅给登录本人核销，不信客户端用户ID／方案／额度。仅接受Pro码，按max(当前时间,原到期时间)叠加固定24小时天数。同码本人重试幂等并返回当前会员信息，他人已用／未知／停用／过期统一409。核销、会员、成功审计同事务，失败回滚；每用户每进程60秒最多10次格式有效且符合资格尝试，429带Retry-After。无密码／近期登录要求，不修改角色或会话，设备额度由登录／认证流程执行。',
     },
   },
   async ({ body, request }) =>
@@ -94,7 +92,7 @@ export const adminRedemptionRoutes = new Elysia({ name: 'admin-redemptions' })
         tags: ['管理', '会员'],
         security: [{ bearerAuth: [] }],
         description:
-          '仅超管批量生成1–100张随机单次码。Pro／Max输入1–3650天，买断输入1–1000000赠点；码期限可选且需晚于当前时间。整批码与创建审计同事务，原文只在成功提交后返回，数据库仅存哈希及末四位。每超管每进程60秒最多3次有效且符合资格尝试；响应丢失不能重查原文，不开放自定义码或支付。',
+          '仅超管批量生成1–100张随机单次码。仅Pro，输入1–3650天；码期限可选且需晚于当前时间。整批码与创建审计同事务，原文只在成功提交后返回，数据库仅存哈希及末四位。每超管每进程60秒最多3次有效且符合资格尝试；响应丢失不能重查原文，不开放自定义码或支付。',
       },
     },
     async ({ body, adminUser, request }) =>
@@ -208,7 +206,7 @@ export const adminRedemptionRoutes = new Elysia({ name: 'admin-redemptions' })
         tags: ['管理', '会员'],
         security: [{ bearerAuth: [] }],
         description:
-          '仅超管停用未使用的码（包括过期），需原因且只接受disabled:true。重复停用幂等，不覆盖原原因或重复审计；已用码409，停用不追溯撤销会员／赠点。不开放恢复／删除／改额度，停用与审计同事务。',
+          '仅超管停用未使用的码（包括过期），需原因且只接受disabled:true。重复停用幂等，不覆盖原原因或重复审计；已用码409，停用不追溯撤销会员。不开放恢复／删除／改额度，停用与审计同事务。',
       },
     },
     async ({ params, body, adminUser, request }) =>

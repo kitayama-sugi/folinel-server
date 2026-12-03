@@ -14,6 +14,7 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core';
 
+// 存储枚举保留历史方案；当前业务仅使用 Pro，Max／Lifetime 不再授权或核销。
 export const membershipPlans = ['pro', 'max', 'lifetime'] as const;
 
 // SQLite 的类型亲和性不拒绝小数／文本；时间还须能安全映射为 Date。
@@ -138,6 +139,41 @@ export const session = sqliteTable(
       columns: [table.deviceId, table.userId],
       foreignColumns: [loginDevice.id, loginDevice.userId],
     }).onDelete('cascade'),
+  ],
+);
+
+// auth@1.7.18 官方 CLI 生成的 deviceAuthorization 表；批准会话为项目复核字段。
+export const deviceCode = sqliteTable(
+  'device_code',
+  {
+    id: text('id').notNull().primaryKey(),
+    deviceCode: text('device_code').notNull(),
+    userCode: text('user_code').notNull(),
+    userId: text('user_id').references(() => user.id, { onDelete: 'cascade' }),
+    expiresAt: integer('expires_at', { mode: 'timestamp_ms' }).notNull(),
+    status: text('status', {
+      enum: ['pending', 'approved', 'denied'],
+    }).notNull(),
+    lastPolledAt: integer('last_polled_at', { mode: 'timestamp_ms' }),
+    pollingInterval: integer('polling_interval'),
+    clientId: text('client_id'),
+    scope: text('scope'),
+    approvalSessionId: text('approval_session_id').references(
+      () => session.id,
+      { onDelete: 'cascade' },
+    ),
+  },
+  (table) => [
+    uniqueIndex('deviceCode_deviceCode_uidx').on(table.deviceCode),
+    uniqueIndex('deviceCode_userCode_uidx').on(table.userCode),
+    index('device_code_expiry_idx').on(table.expiresAt),
+    index('device_code_user_idx').on(table.userId),
+    index('device_code_approval_session_idx').on(table.approvalSessionId),
+    check(
+      'device_code_status_check',
+      sql`${table.status} in ('pending', 'approved', 'denied')`,
+    ),
+    check('device_code_expiry_check', validMilliseconds(table.expiresAt)),
   ],
 );
 
@@ -286,7 +322,7 @@ export const redemptionCode = sqliteTable(
   ],
 );
 
-// 只记录 Lifetime 首次赠点，消费／充值仍未实现。
+// 历史赠点存储保留；当前 Free／Pro 业务不再读取或写入此表。
 export const membershipPointGrant = sqliteTable(
   'membership_point_grant',
   {

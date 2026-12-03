@@ -7,6 +7,7 @@ type DeviceMembership = {
   expiresAt: Date | null;
 };
 type DeviceFailure = 'invalid' | 'credential' | 'limit';
+export const FREE_DEVICE_LIMIT = 2;
 export const DEVICE_TOKEN_PATTERN = '^DEV-[a-f0-9]{64}$';
 const deviceTokenInput = z.string().regex(new RegExp(DEVICE_TOKEN_PATTERN));
 const deviceFailures = {
@@ -17,7 +18,7 @@ const deviceFailures = {
   },
   limit: {
     code: 'DEVICE_LIMIT_REACHED',
-    message: '当前账号最多同时登录 1 台设备，请先退出已有设备。',
+    message: `当前账号最多同时登录 ${FREE_DEVICE_LIMIT} 台设备，请先退出已有设备。`,
   },
 } as const;
 
@@ -72,24 +73,23 @@ export function hashDeviceToken(token: string): string {
 export function deviceLimitFor(
   rows: DeviceMembership[],
   now = Date.now(),
-): 1 | null {
+): typeof FREE_DEVICE_LIMIT | null {
   if (!Number.isFinite(now)) throw new Error('设备额度的会员数据异常。');
+  // 历史方案仅保留存储；只有有效 Pro 能解除设备数量限制。
   for (const row of rows) {
     if (
-      row.plan === 'lifetime'
-        ? row.expiresAt !== null
-        : !(row.expiresAt instanceof Date) ||
-          !Number.isFinite(row.expiresAt.getTime())
+      row.plan === 'pro' &&
+      (!(row.expiresAt instanceof Date) ||
+        !Number.isFinite(row.expiresAt.getTime()))
     )
       throw new Error('设备额度的会员数据异常。');
   }
   return rows.some(
     (row) =>
-      row.plan === 'lifetime' ||
-      (row.plan === 'pro' &&
-        row.expiresAt !== null &&
-        row.expiresAt.getTime() > now),
+      row.plan === 'pro' &&
+      row.expiresAt !== null &&
+      row.expiresAt.getTime() > now,
   )
     ? null
-    : 1;
+    : FREE_DEVICE_LIMIT;
 }

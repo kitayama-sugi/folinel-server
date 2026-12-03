@@ -1,0 +1,380 @@
+import { test, expect, type Page } from "@playwright/test"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+
+type Account = { email: string; password: string; id: string }
+function account(name: string): Account {
+  return JSON.parse(
+    readFileSync(
+      join(process.env.FOLINEL_ADMIN_E2E_DIRECTORY!, "credentials.json"),
+      "utf8"
+    )
+  )[name]
+}
+async function login(page: Page, name = "owner") {
+  const user = account(name)
+  await page.goto("/")
+  await page.getByLabel("邮箱", { exact: true }).fill(user.email)
+  await page.getByLabel("密码", { exact: true }).fill(user.password)
+  await page.getByRole("button", { name: "登录", exact: true }).click()
+}
+async function openReader(page: Page) {
+  await page.getByPlaceholder("搜索名称或邮箱").fill("reader@example.test")
+  await page.getByRole("button", { name: "查询", exact: true }).click()
+  await page
+    .getByRole("button", { name: "查看 reader@example.test", exact: true })
+    .click()
+  await expect(page.getByRole("heading", { name: "用户详情" })).toBeVisible()
+  await expect(page.getByText("林间读者", { exact: true })).toBeVisible()
+}
+async function logout(page: Page) {
+  await page.getByRole("button", { name: "退出登录", exact: true }).click()
+  await expect(
+    page.getByRole("heading", { name: "登录管理后台" })
+  ).toBeVisible()
+}
+
+test("真实登录、分页、筛选、详情与两次重登复用同一设备", async ({ page }) => {
+  await login(page)
+  await expect(
+    page.getByRole("heading", { name: "用户管理", exact: true })
+  ).toBeVisible()
+  await expect(page.getByText("共 25 条", { exact: false })).toBeVisible()
+  await page.screenshot({
+    path: "test-results/admin-users-desktop.png",
+    fullPage: true,
+  })
+  await page.getByRole("button", { name: "下一页", exact: true }).click()
+  await expect(page.getByText("第 2 页", { exact: false })).toBeVisible()
+  await openReader(page)
+  await expect(page.getByRole("heading", { name: "会员权益" })).toBeVisible()
+  await expect(
+    page.getByRole("button", { name: "设为管理员", exact: true })
+  ).toBeVisible()
+  await page.getByRole("button", { name: "关闭", exact: true }).click()
+  await page.reload()
+  await expect(
+    page.getByRole("heading", { name: "用户管理", exact: true })
+  ).toBeVisible()
+  for (let i = 0; i < 2; i++) {
+    await logout(page)
+    await login(page)
+    await expect(
+      page.getByRole("heading", { name: "用户管理", exact: true })
+    ).toBeVisible()
+  }
+  const count = await page.evaluate(async () => {
+    const token = sessionStorage.getItem("folinel.admin.session.v1")
+    const response = await fetch("/api/v1/account/devices", {
+      headers: { authorization: `Bearer ${token}` },
+    })
+    const body = await response.json()
+    return body.data.devices.length
+  })
+  expect(count).toBe(1)
+  await logout(page)
+})
+
+test("用户停用恢复、管理员任免与真实会话撤销", async ({ page, browser }) => {
+  const readerContext = await browser.newContext()
+  const readerPage = await readerContext.newPage()
+  await readerPage.goto("http://127.0.0.1:5175")
+  const reader = account("reader")
+  await readerPage.getByLabel("邮箱", { exact: true }).fill(reader.email)
+  await readerPage.getByLabel("密码", { exact: true }).fill(reader.password)
+  await readerPage.getByRole("button", { name: "登录", exact: true }).click()
+  await expect(
+    readerPage.getByRole("heading", { name: "此账号没有后台访问权限" })
+  ).toBeVisible()
+  await login(page)
+  await openReader(page)
+  await page.getByRole("button", { name: "撤销", exact: true }).click()
+  await page.getByRole("button", { name: "确认撤销", exact: true }).click()
+  await expect(
+    page.getByRole("heading", { name: "撤销登录会话" })
+  ).not.toBeVisible()
+  await readerPage.reload()
+  await expect(
+    readerPage.getByRole("heading", { name: "登录管理后台" })
+  ).toBeVisible()
+  await readerContext.close()
+  await page.getByRole("button", { name: "停用账号", exact: true }).click()
+  await page
+    .getByLabel("原因", { exact: true })
+    .fill("隔离浏览器测试：验证停用流程")
+  await page.getByRole("button", { name: "确认停用", exact: true }).click()
+  await expect(
+    page.getByRole("button", { name: "恢复账号", exact: true })
+  ).toBeVisible()
+  await page.getByRole("button", { name: "恢复账号", exact: true }).click()
+  await page.getByRole("button", { name: "确认恢复", exact: true }).click()
+  await expect(
+    page.getByRole("button", { name: "停用账号", exact: true })
+  ).toBeVisible()
+  await page.getByRole("button", { name: "设为管理员", exact: true }).click()
+  await page.getByRole("button", { name: "确认调整", exact: true }).click()
+  await expect(
+    page.getByRole("button", { name: "撤销管理员", exact: true })
+  ).toBeVisible()
+  await page.getByRole("button", { name: "撤销管理员", exact: true }).click()
+  await page.getByRole("button", { name: "确认调整", exact: true }).click()
+  await expect(
+    page.getByRole("button", { name: "设为管理员", exact: true })
+  ).toBeVisible()
+  await page.getByRole("button", { name: "关闭", exact: true }).click()
+  await logout(page)
+})
+
+test("普通管理员限制、窄屏深色与普通账号拒绝", async ({ page }) => {
+  await login(page, "manager")
+  await expect(
+    page.getByRole("heading", { name: "用户管理", exact: true })
+  ).toBeVisible()
+  await expect(
+    page.getByRole("link", { name: "兑换码", exact: true })
+  ).toHaveCount(0)
+  const forbidden = await page.evaluate(async () => {
+    const response = await fetch("/api/admin/v1/redemption-codes", {
+      headers: {
+        authorization: `Bearer ${sessionStorage.getItem("folinel.admin.session.v1")}`,
+      },
+    })
+    return response.status
+  })
+  expect(forbidden).toBe(403)
+  await page.goto("/#codes")
+  await expect(
+    page.getByRole("heading", { name: "用户管理", exact: true })
+  ).toBeVisible()
+  await openReader(page)
+  await expect(
+    page.getByRole("button", { name: "设为管理员", exact: true })
+  ).toHaveCount(0)
+  await page.getByRole("button", { name: "关闭", exact: true }).click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByLabel("外观").selectOption("dark")
+  await page.screenshot({
+    path: "test-results/admin-mobile-dark.png",
+    fullPage: true,
+  })
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth
+    )
+  ).toBe(true)
+  await logout(page)
+  await login(page, "reader")
+  await expect(
+    page.getByRole("heading", { name: "此账号没有后台访问权限" })
+  ).toBeVisible()
+  await logout(page)
+})
+
+test("生成一次性原文、查询和停用兑换码，域名增删与审计", async ({ page }) => {
+  await login(page)
+  await page.getByRole("link", { name: "兑换码", exact: true }).click()
+  await page.getByRole("button", { name: "生成兑换码", exact: true }).click()
+  await page.getByLabel("数量", { exact: true }).fill("2")
+  await page.getByRole("button", { name: "确认生成", exact: true }).click()
+  await expect(
+    page.getByRole("heading", { name: "兑换码已生成" })
+  ).toBeVisible()
+  await expect(page.getByLabel("生成的兑换码").locator("code")).toHaveCount(2)
+  const codeText = await page.getByLabel("生成的兑换码").innerText()
+  expect(codeText).toMatch(/^MEM-/)
+  await page.getByRole("button", { name: "已保存，关闭", exact: true }).click()
+  expect(
+    await page.evaluate(() =>
+      JSON.stringify({ ...localStorage, ...sessionStorage })
+    )
+  ).not.toContain("MEM-")
+  await page
+    .getByRole("button", { name: /^查看尾号/ })
+    .first()
+    .click()
+  await page.getByRole("button", { name: "停用兑换码", exact: true }).click()
+  await page
+    .getByLabel("原因", { exact: true })
+    .fill("隔离浏览器测试：验证停用")
+  await page.getByRole("button", { name: "确认停用", exact: true }).click()
+  await expect(
+    page.getByRole("dialog").getByText("已停用", { exact: true })
+  ).toBeVisible()
+  await page.getByRole("button", { name: "关闭", exact: true }).click()
+  await page.getByRole("link", { name: "邮箱域名", exact: true }).click()
+  await page.getByRole("button", { name: "添加限制", exact: true }).click()
+  await page
+    .getByLabel("邮箱域名", { exact: true })
+    .fill("blocked.example.test")
+  await page.getByRole("button", { name: "确认添加", exact: true }).click()
+  await expect(
+    page.getByText("blocked.example.test", { exact: true })
+  ).toBeVisible()
+  await page
+    .getByRole("button", { name: "移除 blocked.example.test", exact: true })
+    .click()
+  await page.getByRole("button", { name: "确认移除", exact: true }).click()
+  await expect(
+    page.getByText("blocked.example.test", { exact: true })
+  ).toHaveCount(0)
+  await page.getByRole("link", { name: "操作审计", exact: true }).click()
+  await expect(page.locator("tbody tr").first()).toBeVisible()
+  await page.getByLabel("操作类型", { exact: true }).fill("unknown.test")
+  await page.getByRole("button", { name: "查询", exact: true }).click()
+  await expect(
+    page.getByText("暂无符合条件的记录", { exact: true })
+  ).toBeVisible()
+  await logout(page)
+})
+
+test("请求失败可重试，过期会话清除当前界面", async ({ page }) => {
+  await login(page)
+  await expect(
+    page.getByRole("heading", { name: "用户管理", exact: true })
+  ).toBeVisible()
+  await page.route("**/api/admin/v1/users?*", (route) =>
+    route.fulfill({
+      status: 500,
+      json: { error: { code: "INTERNAL_SERVER_ERROR", message: "内部错误" } },
+    })
+  )
+  await page.getByRole("button", { name: "刷新列表", exact: true }).click()
+  await expect(
+    page.getByRole("button", { name: "重新加载", exact: true })
+  ).toBeVisible()
+  await expect(page.locator("tbody tr")).toHaveCount(0)
+  await page.unroute("**/api/admin/v1/users?*")
+  await page.getByRole("button", { name: "重新加载", exact: true }).click()
+  await expect(page.locator("tbody tr").first()).toBeVisible()
+  // 使用真实退出撤销服务端会话，再触发业务请求核验 401。
+  await page.evaluate(async () => {
+    const token = sessionStorage.getItem("folinel.admin.session.v1")
+    await fetch("/api/auth/sign-out", {
+      method: "POST",
+      credentials: "omit",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      },
+      body: "{}",
+    })
+  })
+  await page.getByRole("button", { name: "刷新列表", exact: true }).click()
+  await expect(
+    page.getByRole("heading", { name: "登录管理后台" })
+  ).toBeVisible()
+  expect(
+    await page.evaluate(() =>
+      sessionStorage.getItem("folinel.admin.session.v1")
+    )
+  ).toBeNull()
+})
+
+test("角色被撤销后及时隐藏管理数据，错误密码不建立会话", async ({
+  page,
+  browser,
+}) => {
+  const manager = account("manager")
+  await page.goto("/")
+  await page.getByLabel("邮箱", { exact: true }).fill(manager.email)
+  await page
+    .getByLabel("密码", { exact: true })
+    .fill("isolated-invalid-password")
+  await page.getByRole("button", { name: "登录", exact: true }).click()
+  await expect(page.getByRole("alert")).toHaveText("邮箱或密码不正确。")
+  expect(
+    await page.evaluate(() =>
+      sessionStorage.getItem("folinel.admin.session.v1")
+    )
+  ).toBeNull()
+  await login(page, "manager")
+  await expect(
+    page.getByRole("heading", { name: "用户管理", exact: true })
+  ).toBeVisible()
+  const ownerContext = await browser.newContext({
+    baseURL: "http://127.0.0.1:5175",
+  })
+  const ownerPage = await ownerContext.newPage()
+  await login(ownerPage)
+  await ownerPage.getByPlaceholder("搜索名称或邮箱").fill(manager.email)
+  await ownerPage.getByRole("button", { name: "查询", exact: true }).click()
+  await ownerPage
+    .getByRole("button", { name: `查看 ${manager.email}`, exact: true })
+    .click()
+  await ownerPage
+    .getByRole("button", { name: "撤销管理员", exact: true })
+    .click()
+  await expect(ownerPage.getByRole("dialog").last()).toBeFocused()
+  await ownerPage.getByRole("button", { name: "确认调整", exact: true }).click()
+  await expect(
+    ownerPage.getByRole("button", { name: "设为管理员", exact: true })
+  ).toBeVisible()
+  await page.getByRole("button", { name: "刷新列表", exact: true }).click()
+  await expect(
+    page.getByRole("heading", { name: "此账号没有后台访问权限" })
+  ).toBeVisible()
+  await expect(page.locator("tbody tr")).toHaveCount(0)
+  await ownerPage
+    .getByRole("button", { name: "设为管理员", exact: true })
+    .click()
+  await ownerPage.getByRole("button", { name: "确认调整", exact: true }).click()
+  await expect(
+    ownerPage.getByRole("button", { name: "撤销管理员", exact: true })
+  ).toBeVisible()
+  await ownerPage.getByRole("button", { name: "关闭", exact: true }).click()
+  await logout(ownerPage)
+  await ownerContext.close()
+  await logout(page)
+})
+
+test("会员详情只展示 Free／Pro 与对应设备额度", async ({ page }) => {
+  await login(page)
+  for (const sample of [
+    {
+      email: "reader@example.test",
+      plan: "Free",
+      limit: "最多两台设备",
+      expiry: "尚未开通 Pro",
+    },
+    {
+      email: "member01@example.test",
+      plan: "Pro",
+      limit: "设备不限",
+      expiry: "Pro 到期时间：",
+    },
+    {
+      email: "member07@example.test",
+      plan: "Free",
+      limit: "最多两台设备",
+      expiry: "Pro 已到期：",
+    },
+  ]) {
+    await page.getByPlaceholder("搜索名称或邮箱").fill(sample.email)
+    await page.getByRole("button", { name: "查询", exact: true }).click()
+    await page
+      .getByRole("button", { name: `查看 ${sample.email}`, exact: true })
+      .click()
+    const membership = page.locator(".membership-grid")
+    await expect(
+      membership.getByText(sample.plan, { exact: true })
+    ).toBeVisible()
+    await expect(
+      membership.getByText(sample.limit, { exact: true })
+    ).toBeVisible()
+    await expect(membership.getByText(sample.expiry)).toBeVisible()
+    await expect(membership).not.toContainText(/Max|Lifetime|赠点/)
+    if (sample.plan === "Pro") {
+      await page.screenshot({ path: "test-results/admin-pro-detail.png" })
+    }
+    await page.getByRole("button", { name: "关闭", exact: true }).click()
+  }
+  await page.getByRole("link", { name: "兑换码", exact: true }).click()
+  await page.getByRole("button", { name: "生成兑换码", exact: true }).click()
+  await expect(
+    page.getByText("Pro 按固定 24 小时天数续期，有效期内不限登录设备。")
+  ).toBeVisible()
+  await expect(page.getByLabel("会员天数")).toBeVisible()
+  await expect(page.getByLabel("首次一次赠点")).toHaveCount(0)
+  await page.getByRole("button", { name: "取消", exact: true }).click()
+  await logout(page)
+})

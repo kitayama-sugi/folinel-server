@@ -15,7 +15,8 @@
     "db:sqlite:generate": "drizzle-kit generate --config=drizzle.sqlite.config.ts",
     "db:sqlite:init": "bun scripts/init-sqlite.ts",
     "db:migrate": "bun scripts/upgrade-sqlite.ts",
-    "db:init": "bun scripts/init-sqlite.ts"
+    "db:init": "bun scripts/init-sqlite.ts",
+    "dev:demo": "bun scripts/dev-demo.ts"
   },
   "dependencies": {
     "@better-auth/drizzle-adapter": "1.7.18",

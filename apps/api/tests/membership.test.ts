@@ -17,12 +17,11 @@ const id = '11111111-1111-4111-8111-111111111111';
 const secret = 'MEM-01234567-89ABCDEF-01234567-89ABCDEF';
 const profile = {
   userId: 'target',
-  memberships: ['pro', 'max', 'lifetime'].map((plan) => ({
-    plan: plan as 'pro' | 'max' | 'lifetime',
+  memberships: ['pro'].map((plan) => ({
+    plan: plan as 'pro',
     active: false,
     expiresAt: null,
   })),
-  giftedPoints: 0,
 };
 const header = { authorization: 'Bearer isolated-member-reference' };
 function actor(role = 'super_admin') {
@@ -125,16 +124,16 @@ describe('会员与兑换码HTTP契约', () => {
       data: { batchId: id, codes: [{ id, code: secret }] },
     });
     const response = await call('/api/admin/v1/redemption-codes', 'POST', {
-      plan: 'lifetime',
-      giftPoints: 1000,
+      plan: 'pro',
+      durationDays: 30,
       count: 2,
     });
     const result = await read(response, 201);
     expect(JSON.stringify(result).includes(secret)).toBe(true);
     expect(service.mock.calls[0]?.[0].actorUserId).toBe('actor');
     expect(service.mock.calls[0]?.[0].benefit).toMatchObject({
-      plan: 'lifetime',
-      giftPoints: 1000,
+      plan: 'pro',
+      durationDays: 30,
       count: 2,
     });
   });
@@ -231,11 +230,14 @@ describe('会员与兑换码HTTP契约', () => {
   );
   it.each([
     { label: '缺少计划', body: {} },
+    { label: '停用Max计划', body: { plan: 'max', durationDays: 30 } },
+    { label: '停用Lifetime计划', body: { plan: 'lifetime', giftPoints: 1000 } },
+    { label: 'Free不需要兑换码', body: { plan: 'free', durationDays: 30 } },
     { label: '无效计划', body: { plan: 'vip', durationDays: 30 } },
     { label: '限时缺少天数', body: { plan: 'pro' } },
     { label: '买断缺少赠点', body: { plan: 'lifetime' } },
     { label: '零天数', body: { plan: 'pro', durationDays: 0 } },
-    { label: '小数天数', body: { plan: 'max', durationDays: 1.5 } },
+    { label: '小数天数', body: { plan: 'pro', durationDays: 1.5 } },
     { label: '天数过大', body: { plan: 'pro', durationDays: 3651 } },
     { label: '零赠点', body: { plan: 'lifetime', giftPoints: 0 } },
     { label: '赠点过大', body: { plan: 'lifetime', giftPoints: 1_000_001 } },
@@ -308,7 +310,6 @@ describe('会员与兑换码HTTP契约', () => {
     { state: 'unverified', http: 403, code: 'EMAIL_NOT_VERIFIED' },
     { state: 'invalid', http: 422, code: 'INVALID_REQUEST' },
     { state: 'unavailable', http: 409, code: 'REDEMPTION_CODE_UNAVAILABLE' },
-    { state: 'lifetime_owned', http: 409, code: 'LIFETIME_ALREADY_OWNED' },
   ] as const)(
     '核销失败$code固定格式、不发布凭据',
     async ({ state, http, code }) => {

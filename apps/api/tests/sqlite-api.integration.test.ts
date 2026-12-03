@@ -114,6 +114,7 @@ async function json(response: Response, status = 200) {
     token: string;
     user: { id: string; email: string };
     data: {
+      memberships: [{ plan: 'pro'; active: boolean; expiresAt: string | null }];
       total: number;
       codes: { id: string; code: string }[];
       devices: { id: string; isCurrent: boolean }[];
@@ -126,7 +127,7 @@ async function json(response: Response, status = 200) {
       nextCursor: string | null;
     };
   };
-  expect(response.status, JSON.stringify(value)).toBe(status);
+  expect(response.status).toBe(status);
   return value;
 }
 async function login(
@@ -142,15 +143,12 @@ async function login(
     supplied ? { 'x-device-token': supplied } : {},
   );
 }
-async function code(
-  superAdmin: Actor,
-  plan: 'pro' | 'max' | 'lifetime' = 'pro',
-) {
+async function code(superAdmin: Actor, plan: 'pro' = 'pro') {
   await codeCreationLimiter.delete(superAdmin.id);
   const created = await json(
     await request('/api/admin/v1/redemption-codes', superAdmin, 'POST', {
       plan,
-      ...(plan === 'lifetime' ? { giftPoints: 123 } : { durationDays: 2 }),
+      durationDays: 2,
     }),
     201,
   );
@@ -227,26 +225,81 @@ describe('SQLite 全量 HTTP：认证、账户与权限', () => {
     expect(await rows('session')).toEqual(before);
   });
   it.each(['user', 'admin', 'super_admin'] as const)(
-    '%s 免费新设备超限、他人设备秘密拒绝',
+    '%s 免费允许第二台，拒绝第三台及他人设备秘密',
     async (role) => {
       const actor = await seed(role);
       const other = await seed();
-      expect((await login(actor, '')).status).toBe(409);
+      const second = await login(actor, '');
+      await json(second);
+      const secondToken = required(second.headers.get('set-auth-token'));
+      const before = await rows('session');
+      const rejected = await login(actor, '');
+      expect(rejected.status).toBe(409);
+      expect(await rejected.json()).toEqual({
+        code: 'DEVICE_LIMIT_REACHED',
+        message: '当前账号最多同时登录 2 台设备，请先退出已有设备。',
+      });
+      for (const header of ['set-auth-token', 'set-device-token', 'set-cookie'])
+        expect(rejected.headers.get(header)).toBeNull();
       expect((await login(actor, other.deviceToken)).status).toBe(403);
-      expect((await rows('session')).length).toBe(2);
+      expect(await rows('session')).toEqual(before);
+      for (const current of [actor, { ...actor, token: secondToken }]) {
+        expect(
+          (await json(await request('/api/v1/account/devices', current))).data
+            .devices,
+        ).toHaveLength(2);
+      }
     },
   );
-  it.each(['pro', 'lifetime'] as const)(
-    '%s 多设备、本人会话和设备退出',
+  it('免费账号并发争取最后一个名额只成功一台，原设备继续有效', async () => {
+    const actor = await seed();
+    const results = await Promise.all([login(actor, ''), login(actor, '')]);
+    expect(results.map((response) => response.status).sort()).toEqual([
+      200, 409,
+    ]);
+    expect(await rows('session')).toHaveLength(2);
+    expect(await rows('login_device')).toHaveLength(2);
+    expect(
+      (await json(await request('/api/v1/account/devices', actor))).data
+        .devices,
+    ).toHaveLength(2);
+  });
+  it('免费账号退出一台后可在新安装登录，剩余设备不受影响', async () => {
+    const actor = await seed();
+    const second = await login(actor, '');
+    await json(second);
+    const secondActor = {
+      ...actor,
+      token: required(second.headers.get('set-auth-token')),
+    };
+    const devices = (
+      await json(await request('/api/v1/account/devices', actor))
+    ).data.devices;
+    const current = required(
+      devices.find((device: { isCurrent: boolean }) => device.isCurrent),
+    );
+    await json(
+      await request(`/api/v1/account/devices/${current.id}`, actor, 'DELETE'),
+    );
+    await json(await login(actor, ''));
+    expect((await request('/api/v1/account/devices', actor)).status).toBe(401);
+    expect(
+      (await json(await request('/api/v1/account/devices', secondActor))).data
+        .devices,
+    ).toHaveLength(2);
+  });
+  it.each(['pro'] as const)(
+    '%s 允许超过两台，本人会话和设备退出正常',
     async (plan) => {
       const actor = await seed('user', { plan });
-      const response = await login(actor, '');
-      const signed = await json(response);
-      expect(signed.token).toBeTruthy();
+      for (let index = 0; index < 2; index++) {
+        const signed = await json(await login(actor, ''));
+        expect(signed.token).toBeTruthy();
+      }
       const deviceList = (
         await json(await request('/api/v1/account/devices', actor))
       ).data.devices;
-      expect(deviceList).toHaveLength(2);
+      expect(deviceList).toHaveLength(3);
       const other = deviceList.find(
         (d: { isCurrent: boolean }) => !d.isCurrent,
       );
@@ -256,24 +309,28 @@ describe('SQLite 全量 HTTP：认证、账户与权限', () => {
       expect(
         (await json(await request('/api/v1/account/devices', actor))).data
           .devices,
-      ).toHaveLength(1);
+      ).toHaveLength(2);
       expect(
         (await json(await request('/api/v1/account/sessions', actor))).data
           .sessions,
-      ).toHaveLength(1);
+      ).toHaveLength(2);
     },
   );
-  it('Max 不增加设备额度，Pro 到期保留最近设备', async () => {
+  it('Max 保持两台，Pro 到期保留最近两台且续费不恢复已撤销会话', async () => {
     const max = await seed('user', { plan: 'max' });
+    await json(await login(max, ''));
     expect((await login(max, '')).status).toBe(409);
     const pro = await seed('user', { plan: 'pro' });
-    const response = await login(pro, '');
-    await json(response);
-    const recent = {
-      ...pro,
-      token: required(response.headers.get('set-auth-token')),
-      deviceToken: required(response.headers.get('set-device-token')),
-    };
+    const recentDevices = [];
+    for (let index = 0; index < 2; index++) {
+      const response = await login(pro, '');
+      await json(response);
+      recentDevices.push({
+        ...pro,
+        token: required(response.headers.get('set-auth-token')),
+        deviceToken: required(response.headers.get('set-device-token')),
+      });
+    }
     await store.transaction(async (tx) => {
       await tx
         .update(tables.membership)
@@ -281,7 +338,22 @@ describe('SQLite 全量 HTTP：认证、账户与权限', () => {
         .where(eq(tables.membership.userId, pro.id));
     });
     expect((await request('/api/v1/account/devices', pro)).status).toBe(401);
-    expect((await login(recent)).status).toBe(200);
+    for (const recent of recentDevices) {
+      expect(
+        (await json(await request('/api/v1/account/devices', recent))).data
+          .devices,
+      ).toHaveLength(2);
+      expect((await login(recent)).status).toBe(200);
+    }
+    expect((await login(pro)).status).toBe(409);
+    await store.transaction((tx) =>
+      tx
+        .update(tables.membership)
+        .set({ expiresAt: new Date(Date.now() + 86400000) })
+        .where(eq(tables.membership.userId, pro.id)),
+    );
+    expect((await request('/api/v1/account/devices', pro)).status).toBe(401);
+    expect((await login(pro)).status).toBe(200);
   });
   it.each(['user', 'admin', 'super_admin'] as const)(
     '%s 改密码保留当前原 Bearer、撤销其他设备会话',
@@ -561,7 +633,7 @@ describe('SQLite 全量 HTTP：后台与会员', () => {
       (await request(`/api/admin/v1/users/${root.id}/sessions`, admin)).status,
     ).toBe(403);
   });
-  it.each(['pro', 'max', 'lifetime'] as const)(
+  it.each(['pro'] as const)(
     '%s 造码、本人核销、重试幂等、权限隔离',
     async (plan) => {
       const root = await seed('super_admin'),
@@ -605,10 +677,10 @@ describe('SQLite 全量 HTTP：后台与会员', () => {
       ).toBe(403);
     },
   );
-  it('同类叠加、Pro／Max／Lifetime 共存，重复买断拒绝', async () => {
+  it('Pro连续核销按原期限叠加，只保留一个会员方案', async () => {
     const root = await seed('super_admin'),
       target = await seed();
-    for (const plan of ['pro', 'pro', 'max', 'lifetime'] as const) {
+    for (const plan of ['pro', 'pro'] as const) {
       const c = await code(root, plan);
       await json(
         await request('/api/v1/account/memberships/redeem', target, 'POST', {
@@ -617,15 +689,12 @@ describe('SQLite 全量 HTTP：后台与会员', () => {
       );
     }
     const saved = await rows('membership');
-    expect(saved).toHaveLength(3);
-    const duplicate = await code(root, 'lifetime');
-    expect(
-      (
-        await request('/api/v1/account/memberships/redeem', target, 'POST', {
-          code: duplicate.code,
-        })
-      ).status,
-    ).toBe(409);
+    expect(saved).toHaveLength(1);
+    const profile = (
+      await json(await request('/api/v1/account/memberships', target))
+    ).data;
+    expect(profile.memberships).toHaveLength(1);
+    expect(profile).not.toHaveProperty('giftedPoints');
     const pro = await store.transaction((tx) =>
       tx
         .select()
@@ -635,6 +704,111 @@ describe('SQLite 全量 HTTP：后台与会员', () => {
     expect(
       required(required(pro[0]).expiresAt).getTime() - Date.now(),
     ).toBeGreaterThan(3.99 * 86400000);
+  });
+  it.each(['max', 'lifetime'] as const)(
+    '历史%s不提供会员权益，旧码不可查询或核销',
+    async (plan) => {
+      const root = await seed('super_admin');
+      const target = await seed('user', { plan });
+      const generated = await code(root);
+      await store.transaction(async (tx) => {
+        await tx
+          .update(tables.redemptionCode)
+          .set({
+            plan,
+            durationDays: plan === 'max' ? 2 : null,
+            giftPoints: plan === 'lifetime' ? 100 : null,
+          })
+          .where(eq(tables.redemptionCode.id, generated.id));
+      });
+      const profile = (
+        await json(await request('/api/v1/account/memberships', target))
+      ).data;
+      expect(profile).toEqual({
+        userId: target.id,
+        memberships: [{ plan: 'pro', active: false, expiresAt: null }],
+      });
+      await json(await login(target, ''));
+      expect((await login(target, '')).status).toBe(409);
+      expect(
+        (await json(await request('/api/admin/v1/redemption-codes', root))).data
+          .total,
+      ).toBe(0);
+      expect(
+        (await request(`/api/admin/v1/redemption-codes/${generated.id}`, root))
+          .status,
+      ).toBe(404);
+      expect(
+        (
+          await request(
+            `/api/admin/v1/redemption-codes/${generated.id}/status`,
+            root,
+            'PATCH',
+            { disabled: true, reason: '旧方案' },
+          )
+        ).status,
+      ).toBe(404);
+      const before = await rows('redemption_code');
+      expect(
+        (
+          await request('/api/v1/account/memberships/redeem', target, 'POST', {
+            code: generated.code,
+          })
+        ).status,
+      ).toBe(409);
+      expect(await rows('redemption_code')).toEqual(before);
+      expect(
+        (
+          await request('/api/admin/v1/redemption-codes', root, 'POST', {
+            plan,
+            ...(plan === 'max' ? { durationDays: 30 } : { giftPoints: 100 }),
+          })
+        ).status,
+      ).toBe(422);
+      expect(
+        (await request(`/api/admin/v1/redemption-codes?plan=${plan}`, root))
+          .status,
+      ).toBe(422);
+    },
+  );
+  it('到期Pro续期从当前时间计算，无赠点和旧方案响应', async () => {
+    const root = await seed('super_admin');
+    const target = await seed('user', { plan: 'pro' });
+    await store.transaction(async (tx) => {
+      await tx
+        .update(tables.membership)
+        .set({ expiresAt: new Date(Date.now() - 10 * 86400000) })
+        .where(eq(tables.membership.userId, target.id));
+    });
+    const expired = (
+      await json(await request('/api/v1/account/memberships', target))
+    ).data;
+    expect(expired.memberships[0].active).toBe(false);
+    expect(expired.memberships[0].expiresAt).not.toBeNull();
+    const generated = await code(root);
+    const start = Date.now();
+    const renewed = (
+      await json(
+        await request('/api/v1/account/memberships/redeem', target, 'POST', {
+          code: generated.code,
+        }),
+      )
+    ).data;
+    expect(renewed.memberships).toHaveLength(1);
+    expect(renewed.memberships[0].active).toBe(true);
+    expect(
+      Date.parse(required(renewed.memberships[0].expiresAt)),
+    ).toBeGreaterThanOrEqual(start + 2 * 86400000);
+    expect(
+      Date.parse(required(renewed.memberships[0].expiresAt)),
+    ).toBeLessThanOrEqual(Date.now() + 2 * 86400000);
+    expect(renewed).not.toHaveProperty('giftedPoints');
+    const metadata = (
+      await json(
+        await request(`/api/admin/v1/redemption-codes/${generated.id}`, root),
+      )
+    ).data;
+    expect(metadata).not.toHaveProperty('giftPoints');
   });
   it('停用和过期兑换码不能核销，两个账号竞争只一个成功', async () => {
     const root = await seed('super_admin'),
@@ -1010,8 +1184,8 @@ describe('SQLite 关键写入故障与提交失败原子性', () => {
       case 'code-create':
         return () =>
           request('/api/admin/v1/redemption-codes', root, 'POST', {
-            plan: 'lifetime',
-            giftPoints: 123,
+            plan: 'pro',
+            durationDays: 30,
           });
       case 'code-disable':
         return () =>
@@ -1287,8 +1461,8 @@ describe('SQLite 并发与通知提交边界', () => {
 
 describe('本人内容库文件夹', () => {
   const path = '/api/v1/account/library/folders';
-  it('两台有效设备共享创建、在线通知及断线改名后的快照', async () => {
-    const phone = await seed('user', { plan: 'pro' });
+  it('免费两台设备共享创建、在线通知及断线改名后的快照', async () => {
+    const phone = await seed();
     const signed = await login(phone, '');
     expect(signed.status).toBe(200);
     const desktop = {

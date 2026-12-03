@@ -79,6 +79,7 @@ async function verifyHistory(tx: SqliteTransaction, allowUpgrade: boolean) {
       'library_receipt',
       'library_tag',
     );
+  if (recorded.length >= 7) tables.push('device_code');
   for (const table of tables)
     await tx.all(sql`select * from ${sql.identifier(table)} limit 0`);
   if ((await tx.all(sql`pragma foreign_key_check`)).length)

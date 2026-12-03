@@ -35,12 +35,12 @@ const authOperationCopy: Record<
   '/sign-in/email': {
     summary: 'POST /api/auth/sign-in/email',
     description:
-      '使用邮箱和密码登录。新安装省略 X-Device-Token，同设备重登复用此前保存的设备凭据。免费最多 1 台，有效 Pro／Lifetime 不限；超限拒绝新设备，同设备只保留新会话。事务提交后才返回 Cookie、set-auth-token 及 set-device-token，正文保持 Better Auth 原生契约。',
+      '使用邮箱和密码登录。新安装省略 X-Device-Token，同设备重登复用此前保存的设备凭据。免费最多 2 台，有效 Pro 不限；超限拒绝新设备，同设备只保留新会话。事务提交后才返回 Cookie、set-auth-token 及 set-device-token，正文保持 Better Auth 原生契约。',
   },
   '/get-session': {
     summary: 'GET /api/auth/get-session',
     description:
-      '使用 Bearer token 或原生 Cookie 查询当前登录用户和会话；未登录时返回空结果。未绑定旧会话需重登；Pro 到期后认证检查保留最近登录 1 台并撤销其余，续费不复活旧会话。',
+      '使用 Bearer token 或原生 Cookie 查询当前登录用户和会话；未登录时返回空结果。未绑定旧会话需重登；Pro 到期后认证检查保留最近登录 2 台并撤销其余，续费不复活旧会话。',
   },
   '/sign-out': {
     summary: 'POST /api/auth/sign-out',
@@ -229,7 +229,8 @@ const authPaths = Object.fromEntries(
               },
             };
             responses['409'] = {
-              description: '免费账号已有其他有效登录设备，不自动挤掉旧设备。',
+              description:
+                '免费账号已有 2 台其他有效登录设备，不自动挤掉旧设备。',
               content: {
                 'application/json': {
                   schema: {
@@ -290,7 +291,7 @@ const authModelDescriptions: Record<
     fields: {
       id: '会话的唯一标识。',
       token:
-        '会话记录中的原始令牌。发送 Bearer 请求时使用密码登录或注册确认响应头中的 `set-auth-token` 值。',
+        '会话记录中的原始令牌。发送 Bearer 请求时使用密码登录／注册确认的 `set-auth-token`，或扫码领取响应的 `data.token`。',
       ipAddress: '创建会话时记录的客户端 IP 地址。',
       userAgent: '创建会话时记录的客户端 User-Agent。',
       impersonatedBy: '来源于代登录时记录的操作者用户 ID。',
@@ -310,6 +311,19 @@ const authModelDescriptions: Record<
       refreshTokenExpiresAt: '刷新令牌的过期时间。',
       scope: '登录提供方授予的权限范围。',
       password: '邮箱密码账户的密码哈希。',
+    },
+  },
+  DeviceCode: {
+    description: '服务端保存的临时扫码授权记录，公开接口仅返回扫码契约的投影。',
+    fields: {
+      id: '授权请求的内部标识，仅用于关联与审计。',
+      deviceCode: '仅发起桌面保存的私有码，不进入二维码、URL 或日志。',
+      userCode: '手机扫描的随机授权码，不能单独领取桌面会话。',
+      status: '请求状态：pending、approved 或 denied。',
+      lastPolledAt: '上次轮询时间，用于持久校验轮询间隔。',
+      pollingInterval: '轮询间隔，内部存储单位为毫秒。',
+      clientId: '服务端固定的 Folinel 桌面客户端标识。',
+      scope: '官方插件预留字段，本项目不接受客户端指定。',
     },
   },
   Verification: {
@@ -380,7 +394,7 @@ export function createOpenApiPlugin({
         {
           name: '会员',
           description:
-            '独立方案、兑换码及一次赠点；响应不缓存，不开放支付或实际权益消费。',
+            'Free／Pro 会员及 Pro 兑换码；Free 最多两台设备，有效 Pro 不限。响应不缓存，不开放支付。',
         },
       ],
     },

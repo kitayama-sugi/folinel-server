@@ -1,7 +1,11 @@
 import { createAuthClient } from "better-auth/react"
+import { getToken } from "./credentials"
 
 export const authClient = createAuthClient({
   basePath: "/api/auth",
-  fetchOptions: { credentials: "include", timeout: 10_000 },
-  sessionOptions: { refetchOnWindowFocus: true, refetchInterval: 60 },
+  fetchOptions: {
+    credentials: "omit",
+    timeout: 10_000,
+    auth: { type: "Bearer", token: () => getToken() ?? "" },
+  },
 })

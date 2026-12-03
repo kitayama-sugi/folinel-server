@@ -18,6 +18,44 @@ interface DocumentOperation {
 }
 
 describe('在线 OpenAPI 文档开关', () => {
+  it('扫码登录公开五个项目入口、Bearer 和设备头契约，隐藏原生授权路由', async () => {
+    const response = await createApp(undefined, { docsEnabled: true }).handle(
+      new Request('http://localhost/docs/json'),
+    );
+    const document = (await response.json()) as {
+      paths: Record<string, unknown>;
+    };
+    for (const operation of ['review', 'approve', 'deny']) {
+      expect(
+        document.paths[`/api/v1/account/qr-login/${operation}`],
+      ).toMatchObject({ post: { security: [{ bearerAuth: [] }] } });
+    }
+    expect(document.paths['/api/v1/auth/qr-login/requests']).toMatchObject({
+      post: { responses: { 200: expect.any(Object), 429: expect.any(Object) } },
+    });
+    expect(document.paths['/api/v1/auth/qr-login/poll']).toMatchObject({
+      post: {
+        parameters: expect.arrayContaining([
+          expect.objectContaining({
+            in: 'header',
+            name: 'x-device-token',
+            required: false,
+          }),
+        ]),
+        responses: {
+          200: { headers: { 'set-device-token': expect.any(Object) } },
+          409: expect.any(Object),
+          429: { headers: { 'Retry-After': expect.any(Object) } },
+        },
+      },
+    });
+    expect(
+      Object.keys(document.paths).some((path) =>
+        path.startsWith('/api/auth/device'),
+      ),
+    ).toBe(false);
+  });
+
   afterEach(() => {
     vi.unstubAllEnvs();
   });
@@ -1252,7 +1290,7 @@ describe('会员与兑换码 OpenAPI 契约', () => {
         expect(operation?.responses).toHaveProperty(code ?? '');
     },
   );
-  it('会员公开三个独立方案及赠点总额，不在原生 User 或十一字段用户详情添加会员字段', async () => {
+  it('会员只公开Pro状态以区分Free与Pro，不在原生 User 或十一字段用户详情添加会员字段', async () => {
     const spec = await document();
     for (const path of [
       '/api/v1/account/memberships',
@@ -1262,25 +1300,19 @@ describe('会员与兑换码 OpenAPI 契约', () => {
         spec.paths[path]?.get?.responses['200']?.content['application/json']
           .schema.properties?.data?.properties;
       expect(Object.keys(fields ?? {}).toSorted()).toEqual([
-        'giftedPoints',
         'memberships',
         'userId',
       ]);
       expect(fields?.memberships).toMatchObject({
         type: 'array',
-        minItems: 3,
-        maxItems: 3,
+        minItems: 1,
+        maxItems: 1,
         items: {
           properties: {
-            plan: { enum: ['pro', 'max', 'lifetime'] },
+            plan: { const: 'pro' },
             active: { type: 'boolean' },
           },
         },
-      });
-      expect(fields?.giftedPoints).toMatchObject({
-        type: 'integer',
-        minimum: 0,
-        maximum: 1_000_000,
       });
     }
     const detail =
@@ -1295,34 +1327,20 @@ describe('会员与兑换码 OpenAPI 契约', () => {
       Object.keys(spec.paths['/api/admin/v1/users/{userId}/memberships'] ?? {}),
     ).toEqual(['get']);
   });
-  it('创建契约严格区分限时天数与买断赠点，完整码只在创建响应出现', async () => {
+  it('创建契约只接受Pro天数，完整码只在创建响应出现', async () => {
     const spec = await document();
     const operation = spec.paths['/api/admin/v1/redemption-codes']?.post;
     expect(operation?.requestBody).toMatchObject({
       content: {
         'application/json': {
           schema: {
-            anyOf: [
-              {
-                additionalProperties: false,
-                required: ['plan', 'durationDays'],
-                properties: {
-                  durationDays: { type: 'integer', minimum: 1, maximum: 3650 },
-                  count: { minimum: 1, maximum: 100, default: 1 },
-                },
-              },
-              {
-                additionalProperties: false,
-                required: ['plan', 'giftPoints'],
-                properties: {
-                  giftPoints: {
-                    type: 'integer',
-                    minimum: 1,
-                    maximum: 1_000_000,
-                  },
-                },
-              },
-            ],
+            additionalProperties: false,
+            required: ['plan', 'durationDays'],
+            properties: {
+              plan: { const: 'pro' },
+              durationDays: { type: 'integer', minimum: 1, maximum: 3650 },
+              count: { minimum: 1, maximum: 100, default: 1 },
+            },
           },
         },
       },
@@ -1378,7 +1396,6 @@ describe('会员与兑换码 OpenAPI 契约', () => {
         'disabledAt',
         'durationDays',
         'expiresAt',
-        'giftPoints',
         'id',
         'plan',
         'redeemedAt',
@@ -1391,7 +1408,7 @@ describe('会员与兑换码 OpenAPI 契约', () => {
       Object.keys(spec.paths['/api/admin/v1/redemption-codes/{codeId}'] ?? {}),
     ).toEqual(['get']);
   });
-  it('核销只接收只写 code，幂等／赠点及两类冲突和限流头完整公开', async () => {
+  it('核销只接收只写 code，幂等／不可用冲突和限流头完整公开', async () => {
     const spec = await document();
     const operation = spec.paths['/api/v1/account/memberships/redeem']?.post;
     expect(operation?.requestBody).toMatchObject({
@@ -1418,12 +1435,12 @@ describe('会员与兑换码 OpenAPI 契约', () => {
       operation?.responses['200']?.content[
         'application/json'
       ].schema.properties?.data?.required?.toSorted(),
-    ).toEqual(['codeId', 'giftedPoints', 'memberships', 'replayed', 'userId']);
+    ).toEqual(['codeId', 'memberships', 'replayed', 'userId']);
     expect(
       operation?.responses['409']?.content['application/json'].schema.properties
         ?.error?.properties?.code,
     ).toMatchObject({
-      enum: ['REDEMPTION_CODE_UNAVAILABLE', 'LIFETIME_ALREADY_OWNED'],
+      enum: ['REDEMPTION_CODE_UNAVAILABLE'],
     });
     expect(operation?.responses['429']).toMatchObject({
       headers: {
