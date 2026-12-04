@@ -1,7 +1,11 @@
 import { and, asc, eq, inArray } from 'drizzle-orm';
-import type { SqliteExecutor } from '../db/sqlite/client';
+import type { SqliteExecutor, SqliteTransaction } from '../db/sqlite/client';
 import { session, user } from '../db/sqlite/schema';
-import { auth, type createTransactionAuth } from './config';
+import {
+  auth,
+  type createTransactionAuth,
+  readTransactionSession,
+} from './config';
 
 type ScopedAuth = ReturnType<typeof createTransactionAuth>;
 export type AuthSession = NonNullable<
@@ -29,6 +33,26 @@ export async function requireAccountSession(
     headers: new Headers({ authorization }),
     query: { disableCookieCache: true, disableRefresh: true },
   });
+  return validateAccountSession(current, expectedUserId);
+}
+
+export async function requireTransactionAccountSession(
+  transaction: SqliteTransaction,
+  authorization: string,
+  expectedUserId?: string,
+): Promise<AuthSession> {
+  if (!/^Bearer \S+$/i.test(authorization))
+    throw new AccessRejected('unauthorized');
+  return validateAccountSession(
+    await readTransactionSession(transaction, authorization),
+    expectedUserId,
+  );
+}
+
+function validateAccountSession(
+  current: AuthSession | null,
+  expectedUserId?: string,
+): AuthSession {
   if (!current) throw new AccessRejected('unauthorized');
   if (
     (expectedUserId !== undefined && current.user.id !== expectedUserId) ||

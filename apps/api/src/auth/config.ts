@@ -17,6 +17,7 @@ import {
   recordDeviceLogin,
 } from './login-devices';
 import { createAuthOptions } from './options';
+import { createTransactionSessionReader } from './session-reader';
 
 export {
   EMAIL_OTP_ALLOWED_ATTEMPTS,
@@ -68,6 +69,10 @@ export const auth = betterAuth(
   }),
 );
 
+export const readTransactionSession = createTransactionSessionReader(
+  auth.options,
+);
+
 export function createTransactionAuth(
   database: import('../db/sqlite/client').SqliteTransaction,
   options: {
@@ -114,27 +119,12 @@ export async function enforceSessionDevicePolicy(
   headers: Headers,
   database: Database = db,
 ) {
-  const input = {
-    headers,
-    query: { disableCookieCache: true, disableRefresh: true },
-  };
   return database.transaction(async (transaction) => {
-    const initial = await createTransactionAuth(transaction, {
-      readOnlySession: true,
-    }).api.getSession(input);
-    if (!initial) return { checked: false, valid: false };
-    const [owner] = await transaction
-      .select({ id: schema.user.id })
-      .from(schema.user)
-      .where(eq(schema.user.id, initial.user.id))
-      .limit(1);
-    if (!owner) return { checked: true, valid: false };
-    const current = await createTransactionAuth(transaction, {
-      readOnlySession: true,
-    }).api.getSession(input);
-    if (!current || current.user.id !== owner.id)
-      return { checked: true, valid: false };
-    const result = await enforceDevicePolicy(transaction, owner.id);
+    const current = await readTransactionSession(transaction, headers);
+    if (!current) return { checked: false, valid: false };
+    // SQLite 的共享事务队列已串行化写入；同一事务无需重复读取用户和会话。
+    // 设备清退仍在本事务执行，并在结束时复核会话是否到期或被清退。
+    const result = await enforceDevicePolicy(transaction, current.user.id);
     return {
       checked: true,
       valid:

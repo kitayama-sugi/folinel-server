@@ -12,6 +12,8 @@ describe('公开业务的设备认证前置边界', () => {
     '/api/v1/account/sessions',
     '/api/admin/v1/users',
     '/api/%61dmin/v1/me',
+    '/api/v1/account/library-other',
+    '/api/v1/account/sync-notifications',
   ])(
     '本人及管理前缀 %s 只使用原 Bearer，不透传 Cookie 或客户端设备声明',
     async (path) => {
@@ -41,6 +43,9 @@ describe('公开业务的设备认证前置边界', () => {
     '/api/v1/auth/register',
     '/api/auth/get-session',
     '/api/admin/v10/users',
+    '/api/v1/account/library/changes',
+    '/api/v1/account/library/folders',
+    '/api/v1/account/sync-notifications/stream',
   ])('非业务前缀 %s 不擅自增加设备认证查询', async (path) => {
     expect(
       await checkDeviceRequest(

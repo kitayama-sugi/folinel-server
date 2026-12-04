@@ -1,4 +1,5 @@
 import { sse } from 'elysia';
+import PQueue from 'p-queue';
 import { RateLimiterMemory, RateLimiterRes } from 'rate-limiter-flexible';
 import { enforceSessionDevicePolicy } from '../../auth/config';
 import {
@@ -53,6 +54,7 @@ type Actor = {
   identity: SyncNotificationStreamIdentity;
   authorization: string;
   expiresAt: number;
+  checkedAt: number;
   snapshot: Ready;
   leases: Set<Lease>;
   closed: boolean;
@@ -99,10 +101,19 @@ const failureCode = (status: Failure): CloseCode =>
 export function createSyncNotificationStreamHub(
   makeRuntime: () => SyncStreamRuntime = createSqliteSyncStreamRuntime,
 ) {
+  const maxConnections = Number(process.env.SYNC_STREAM_MAX_CONNECTIONS ?? 256);
+  if (
+    !Number.isInteger(maxConnections) ||
+    maxConnections < 1 ||
+    maxConnections > 4096
+  )
+    throw new Error('SYNC_STREAM_MAX_CONNECTIONS 必须为 1 至 4096 的整数。');
   const groups = new Map<string, Group>();
   const channels = new Map<string, Group>();
   const leases = new Set<Lease>();
   const dirtyGroups = new Set<Group>();
+  // 通知复核不能一次占满共用 SQLite 的 32 个等待位；为业务事务保留余量。
+  const queries = new PQueue({ concurrency: 4 });
   const deviceLimit = new RateLimiterMemory({
     keyPrefix: 'sync-stream-device',
     points: 6,
@@ -121,7 +132,7 @@ export function createSyncNotificationStreamHub(
   let running = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
   let notifyTimer: ReturnType<typeof setTimeout> | undefined;
-  let lastCheck = Date.now();
+  let lastHeartbeat = Date.now();
   const wake = (lease: Lease) => {
     const resume = lease.wake;
     delete lease.wake;
@@ -205,10 +216,17 @@ export function createSyncNotificationStreamHub(
       closeLease(lease, 'SYNC_NOTIFICATION_STREAM_UNAVAILABLE');
     endRuntime(value);
   }
-  async function operation<T>(action: () => Promise<T>) {
+  async function operation<T>(
+    action: () => Promise<T>,
+    available: () => boolean,
+  ) {
     running++;
     try {
-      return await action();
+      return await queries.add(() => {
+        // 排队期间取消／停服的任务不再读取数据库，也不能复活旧租约。
+        if (stopped || !available()) throw new Error('同步通知查询已取消。');
+        return action();
+      });
     } finally {
       running--;
       idle();
@@ -264,11 +282,13 @@ export function createSyncNotificationStreamHub(
     const work = (async () => {
       for (const actor of [...group.actors]) {
         if (actor.closed) continue;
-        const checked = await operation(() =>
-          enforceSessionDevicePolicy(
-            new Headers({ authorization: actor.authorization }),
-            actor.runtime.database,
-          ),
+        const checked = await operation(
+          () =>
+            enforceSessionDevicePolicy(
+              new Headers({ authorization: actor.authorization }),
+              actor.runtime.database,
+            ),
+          () => !actor.closed && !actor.runtime.closed,
         );
         if (!checked.checked || !checked.valid)
           closeActor(actor, 'unauthorized');
@@ -301,11 +321,13 @@ export function createSyncNotificationStreamHub(
         await policy(actor.group);
         if (actor.closed || actor.runtime.closed)
           return { status: actor.failure ?? 'unavailable' };
-        const result = await operation(() =>
-          readOwnSyncNotificationStreamSnapshot(
-            { authorization: actor.authorization, identity: actor.identity },
-            actor.runtime.database,
-          ),
+        const result = await operation(
+          () =>
+            readOwnSyncNotificationStreamSnapshot(
+              { authorization: actor.authorization, identity: actor.identity },
+              actor.runtime.database,
+            ),
+          () => !actor.closed && !actor.runtime.closed,
         );
         if (result.status !== 'ready') {
           closeActor(actor, result.status);
@@ -324,6 +346,7 @@ export function createSyncNotificationStreamHub(
         if (BigInt(result.data.version) < BigInt(actor.snapshot.data.version))
           throw new Error('同步通知状态发生回退。');
         const changed = result.data.version !== actor.snapshot.data.version;
+        actor.checkedAt = Date.now();
         actor.snapshot = result;
         actor.expiresAt = result.expiresAt;
         if (changed) for (const lease of actor.leases) mark(lease);
@@ -342,7 +365,6 @@ export function createSyncNotificationStreamHub(
     }
   }
   async function refresh() {
-    lastCheck = Date.now();
     const actors = [...groups.values()].flatMap((group) => [...group.actors]);
     await Promise.all(actors.map(checkActor));
   }
@@ -356,12 +378,20 @@ export function createSyncNotificationStreamHub(
     return lease.closed;
   }
   function pulse() {
+    const now = Date.now();
+    const heartbeat = now - lastHeartbeat >= 5_000;
+    if (heartbeat) lastHeartbeat = now;
     for (const lease of leases)
-      if (!expired(lease)) {
+      if (!expired(lease, now) && heartbeat) {
         lease.heartbeat = true;
         wake(lease);
       }
-    if (leases.size && Date.now() - lastCheck >= 10_000) void refresh();
+    // 按每个会话最后一次成功复核的时间轮转，避免全员每十秒一起占用查询队列。
+    // 业务信号也会实时复核；到期检查仍在每次发送前执行。
+    for (const group of groups.values())
+      for (const actor of group.actors)
+        if (!actor.work && now - actor.checkedAt >= 10_000)
+          void checkActor(actor);
     idle();
   }
   function source(lease: Lease) {
@@ -454,18 +484,20 @@ export function createSyncNotificationStreamHub(
       return { status: 'unauthorized' };
     if (input.signal.aborted) return { status: 'aborted' };
     if (stopped || closingFailed) return { status: 'unavailable' };
-    if (opening + leases.size >= 256)
+    if (opening + leases.size >= maxConnections)
       return { status: 'limited', retryAfter: 10 };
     const position = BigInt(input.afterVersion ?? input.lastEventId ?? '0');
     opening++;
     let lease: Lease | undefined;
     try {
       const current = await getRuntime();
-      const initial = await operation(() =>
-        readOwnSyncNotificationStreamSnapshot(
-          { authorization: input.authorization },
-          current.database,
-        ),
+      const initial = await operation(
+        () =>
+          readOwnSyncNotificationStreamSnapshot(
+            { authorization: input.authorization },
+            current.database,
+          ),
+        () => !input.signal.aborted && !current.closed,
       );
       if (input.signal.aborted) return { status: 'aborted' };
       if (stopped || current.closed) return { status: 'unavailable' };
@@ -490,7 +522,11 @@ export function createSyncNotificationStreamHub(
             0,
           )
         : 0;
-      if (deviceCount >= 2 || accountCount >= 16 || leases.size >= 256)
+      if (
+        deviceCount >= 2 ||
+        accountCount >= 16 ||
+        leases.size >= maxConnections
+      )
         return { status: 'limited', retryAfter: 10 };
       if (!group) {
         group = {
@@ -515,6 +551,7 @@ export function createSyncNotificationStreamHub(
           identity: initial.identity,
           authorization: input.authorization,
           expiresAt: initial.expiresAt,
+          checkedAt: Date.now(),
           snapshot: initial,
           leases: new Set(),
           closed: false,
@@ -556,7 +593,7 @@ export function createSyncNotificationStreamHub(
         closeLease(allocated);
         return { status: 'ahead' };
       }
-      timer ??= setInterval(pulse, 5_000);
+      timer ??= setInterval(pulse, 1_000);
       return { status: 'opened', stream: source(allocated) };
     } catch (error) {
       if (lease) closeLease(lease, 'SYNC_NOTIFICATION_STREAM_UNAVAILABLE');

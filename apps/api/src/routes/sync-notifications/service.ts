@@ -1,13 +1,12 @@
 import { eq } from 'drizzle-orm';
 import { RateLimiterMemory, RateLimiterRes } from 'rate-limiter-flexible';
 import { z } from 'zod';
-import { createTransactionAuth } from '../../auth/config';
 import {
   type AccessFailure,
   AccessRejected,
   lockCurrentSession,
   lockManagementUsers,
-  requireAccountSession,
+  requireTransactionAccountSession,
 } from '../../auth/management-policy';
 import type { SqliteExecutor, SqliteTransaction } from '../../db/sqlite/client';
 import type { Database } from '../../db/sqlite/runtime';
@@ -158,12 +157,8 @@ export async function publishOwnSyncNotification(
     let signalKey: string | undefined;
     const result = await database.transaction(
       async (transaction): Promise<PublishResult> => {
-        const scoped = createTransactionAuth(transaction, {
-          readOnlySession: true,
-          disableVerificationCleanup: true,
-        });
-        const initial = await requireAccountSession(
-          scoped,
+        const initial = await requireTransactionAccountSession(
+          transaction,
           input.authorization,
         );
         if (!initial.session.deviceId) throw new AccessRejected('unauthorized');
@@ -177,8 +172,8 @@ export async function publishOwnSyncNotification(
           initial.user.id,
         ]);
         // 与登录／停用／密码操作使用同一用户锁，等待后重新从数据库认证原 Bearer。
-        const current = await requireAccountSession(
-          scoped,
+        const current = await requireTransactionAccountSession(
+          transaction,
           input.authorization,
           initial.user.id,
         );
@@ -244,12 +239,8 @@ export async function queryOwnSyncNotifications(
   try {
     return await database.transaction(
       async (transaction): Promise<QueryResult> => {
-        const scoped = createTransactionAuth(transaction, {
-          readOnlySession: true,
-          disableVerificationCleanup: true,
-        });
-        const current = await requireAccountSession(
-          scoped,
+        const current = await requireTransactionAccountSession(
+          transaction,
           input.authorization,
         );
         if (!current.session.deviceId) throw new AccessRejected('unauthorized');
@@ -305,12 +296,8 @@ export async function readOwnSyncNotificationStreamSnapshot(
   try {
     return await database.transaction(
       async (transaction): Promise<SyncNotificationStreamSnapshot> => {
-        const scoped = createTransactionAuth(transaction, {
-          readOnlySession: true,
-          disableVerificationCleanup: true,
-        });
-        const current = await requireAccountSession(
-          scoped,
+        const current = await requireTransactionAccountSession(
+          transaction,
           input.authorization,
           input.identity?.userId,
         );

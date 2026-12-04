@@ -376,6 +376,43 @@ describe('SSE 最新信号／资源租约', () => {
     });
     expect(factory).toHaveBeenCalledTimes(1);
   });
+  it('通知查询仍在队列中时取消或停服，不执行迟到的数据库检查', async () => {
+    const read = vi.mocked(notifications.readOwnSyncNotificationStreamSnapshot);
+    const original = read.getMockImplementation();
+    if (!original) throw new Error('测试缺少读取替身。');
+    const entered = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    let started = 0;
+    read.mockImplementation(async (...input) => {
+      started++;
+      if (started === 4) entered.resolve();
+      await gate.promise;
+      return original(...input);
+    });
+    const controllers = Array.from({ length: 8 }, () => new AbortController());
+    const requests = controllers.map((controller, index) =>
+      open(addActor(`queued-${index}`, `owner-${index}`), {
+        signal: controller.signal,
+      }),
+    );
+    await entered.promise;
+    controllers[4]?.abort();
+    await hub.stop();
+    gate.resolve();
+    const results = await Promise.all(requests);
+    expect(results[4]?.status).toBe('aborted');
+    expect(
+      results.every((result) =>
+        ['aborted', 'unavailable'].includes(result.status),
+      ),
+    ).toBe(true);
+    expect(started).toBe(4);
+    expect(hub.stats()).toMatchObject({
+      connections: 0,
+      opening: 0,
+      listenerConnections: 0,
+    });
+  });
   it('同账号共享一轮设备策略、相同会话共享一份快照检查，而不是按流重复占用数据库', async () => {
     const first = await reader();
     const same = await reader();
@@ -602,6 +639,132 @@ describe('SSE 最新信号／资源租约', () => {
       'limited',
     );
     expect(hub.stats().connections).toBe(256);
+  });
+  it('周期复核按各会话最近检查时间分散，仍及时关闭撤销会话', async () => {
+    const first = addActor('stagger-first', 'stagger-owner-first');
+    expect((await open(first)).status).toBe('opened');
+    await vi.advanceTimersByTimeAsync(4_000);
+    const second = addActor('stagger-second', 'stagger-owner-second');
+    expect((await open(second)).status).toBe('opened');
+    const read = vi.mocked(notifications.readOwnSyncNotificationStreamSnapshot);
+    read.mockClear();
+    const revoked = actors.get(first);
+    if (revoked) revoked.failure = 'unauthorized';
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(read.mock.calls.map(([input]) => input.authorization)).toEqual([
+      first,
+    ]);
+    expect(hub.stats().connections).toBe(1);
+    read.mockClear();
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(read.mock.calls.map(([input]) => input.authorization)).toEqual([
+      second,
+    ]);
+  });
+  it('显式配置支持五百账号双设备，并继续执行全局上限', async () => {
+    await hub.stop();
+    vi.stubEnv('SYNC_STREAM_MAX_CONNECTIONS', '1000');
+    try {
+      hub = createSyncNotificationStreamHub(factory);
+      for (let index = 0; index < 1000; index++)
+        expect(
+          (
+            await open(
+              addActor(`scaled-${index}`, `owner-${Math.floor(index / 2)}`),
+            )
+          ).status,
+        ).toBe('opened');
+      expect(hub.stats().connections).toBe(1000);
+      expect((await open(addActor('scaled-overflow', 'overflow'))).status).toBe(
+        'limited',
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+  it.each(['0', '4097', '1.5', 'invalid'])(
+    '无效连接上限 %s 在启动时拒绝',
+    (value) => {
+      vi.stubEnv('SYNC_STREAM_MAX_CONNECTIONS', value);
+      try {
+        expect(() => createSyncNotificationStreamHub(factory)).toThrow(
+          'SYNC_STREAM_MAX_CONNECTIONS',
+        );
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+  it('一百账号双设备同时建连、周期复核及同时通知不挤爆 SQLite 等待队列', async () => {
+    const read = vi.mocked(notifications.readOwnSyncNotificationStreamSnapshot);
+    const original = read.getMockImplementation();
+    if (!original) throw new Error('测试缺少读取替身。');
+    let pending = 0;
+    let rejected = 0;
+    let maximum = 0;
+    async function bounded<T>(action: () => Promise<T>): Promise<T> {
+      // 生产 SQLite 最多容纳一个运行中事务和 32 个等待事务。
+      if (pending >= 33) {
+        rejected++;
+        throw new Error('SQLITE_QUEUE_FULL');
+      }
+      pending++;
+      maximum = Math.max(maximum, pending);
+      try {
+        await new Promise<void>((resolve) => queueMicrotask(resolve));
+        return await action();
+      } finally {
+        pending--;
+      }
+    }
+    vi.mocked(authConfig.enforceSessionDevicePolicy).mockImplementation(() =>
+      bounded(async () => ({ checked: true, valid: true })),
+    );
+    read.mockImplementation((...input) => bounded(() => original(...input)));
+    const tokens = Array.from({ length: 200 }, (_, index) =>
+      addActor(`capacity-${index}`, `owner-${Math.floor(index / 2)}`),
+    );
+    const results = await Promise.all(tokens.map((token) => open(token)));
+    expect(results.every((result) => result.status === 'opened')).toBe(true);
+    const readers = results.map((result) => {
+      if (result.status !== 'opened') throw new Error('容量测试连接未建立。');
+      return result.stream.getReader();
+    });
+    await Promise.all(readers.map((current) => current.read()));
+    await hub.refresh();
+    expect(hub.stats().connections).toBe(200);
+    for (let index = 0; index < 100; index++) {
+      states.set(`owner-${index}`, {
+        version: '1',
+        changedAt: new Date(start + 1).toISOString(),
+      });
+      notify(`owner-${index}`);
+    }
+    const updates = readers.map((current) => current.read());
+    await vi.advanceTimersByTimeAsync(50);
+    for (const update of await Promise.all(updates))
+      expect(update.value).toMatchObject({
+        event: 'sync-notification',
+        data: { data: { version: '1' } },
+      });
+    const revoked = actors.get(tokens[0] ?? '');
+    const banned = actors.get(tokens[2] ?? '');
+    if (!revoked || !banned) throw new Error('测试账号不存在。');
+    revoked.failure = 'unauthorized';
+    banned.failure = 'forbidden';
+    await hub.refresh();
+    expect((await readers[0]?.read())?.value).toMatchObject({
+      event: 'sync-error',
+      data: { error: { code: 'UNAUTHORIZED' } },
+    });
+    expect((await readers[2]?.read())?.value).toMatchObject({
+      event: 'sync-error',
+      data: { error: { code: 'FORBIDDEN' } },
+    });
+    expect(hub.stats().connections).toBe(198);
+    expect(rejected).toBe(0);
+    expect(maximum).toBeLessThanOrEqual(4);
+    await Promise.all(readers.map((current) => current.cancel()));
   });
   it('取消后开流尝试仍计入窗口，第七次不能通过反复取消绕过', async () => {
     for (let index = 0; index < 6; index += 1) {

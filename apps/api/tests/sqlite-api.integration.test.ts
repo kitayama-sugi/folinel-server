@@ -316,6 +316,48 @@ describe('SQLite 全量 HTTP：认证、账户与权限', () => {
       ).toHaveLength(2);
     },
   );
+  it('内容库独立复核到期设备，拒绝请求也提交清退和审计', async () => {
+    const actor = await seed('user', { plan: 'pro' });
+    let recent = actor;
+    for (let i = 0; i < 2; i++) {
+      const response = await login(actor, '');
+      await json(response);
+      recent = {
+        ...actor,
+        token: required(response.headers.get('set-auth-token')),
+      };
+    }
+    await store.transaction((tx) =>
+      tx
+        .update(tables.membership)
+        .set({ expiresAt: new Date(Date.now() - 1000) })
+        .where(eq(tables.membership.userId, actor.id)),
+    );
+    expect(
+      (await request('/api/v1/account/library/changes?afterVersion=0', actor))
+        .status,
+    ).toBe(401);
+    expect(
+      await store.transaction((tx) =>
+        tx
+          .select()
+          .from(tables.session)
+          .where(eq(tables.session.id, actor.sessionId)),
+      ),
+    ).toEqual([]);
+    expect(
+      (
+        await store.transaction((tx) => tx.select().from(tables.auditEvent))
+      ).some((event) => event.eventType === 'session.device_policy_enforced'),
+    ).toBe(true);
+    expect(
+      (await request('/api/v1/account/library/changes?afterVersion=0', recent))
+        .status,
+    ).toBe(200);
+    expect(
+      (await request('/api/v1/account/library/folders', actor)).status,
+    ).toBe(401);
+  });
   it('Max 保持两台，Pro 到期保留最近两台且续费不恢复已撤销会话', async () => {
     const max = await seed('user', { plan: 'max' });
     await json(await login(max, ''));

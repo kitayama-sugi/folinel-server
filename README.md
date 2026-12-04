@@ -28,6 +28,7 @@ nano /etc/folinel/api.env
 | `SMTP_PASSWORD` | 使用 Resend 时填自己的 API Key，发件域须已验证 |
 | `SMTP_FROM` | `noreply@whispera.ink` |
 | `API_HOST` / `API_PORT` | `127.0.0.1` / `8787` |
+| `SYNC_STREAM_MAX_CONNECTIONS` | 默认 `256`；须按目标负载验证后再调大，范围 1–4096 |
 
 ## 2. 选择一种启动方式
 
