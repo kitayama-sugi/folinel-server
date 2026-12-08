@@ -1,16 +1,16 @@
 # Folinel API 部署
 
-适用于使用 systemd 的 Debian / Ubuntu 单机服务器。以下命令用 root 执行。Folinel 以独立用户 `folinel` 运行，一个进程使用一个本地 SQLite 数据库。
+适用于使用 systemd 的 Debian / Ubuntu 单机服务器。以下命令用 root 执行。Folinel 以独立用户 `folinel` 运行，一个进程使用一个本地 SQLite 数据库。服务器仅保存官方同步内容，不接收客户端 ZIP 备份，管理网页在本机运行。
 
 ## 1. 准备源码和配置
 
 已有克隆，在仓库根目录执行 `git pull --ff-only`。新服务器执行以下命令。若已安装项目使用的 Bun 1.4.4，可跳过安装 Bun 的两行。
 
 ```bash
-apt-get update && apt-get install -y git curl unzip openssl iproute2 util-linux ca-certificates
+apt-get update && apt-get install -y git curl unzip openssl iproute2 util-linux ca-certificates python3 nano
 curl -fsSL https://bun.com/install | bash -s 'bun-v1.4.4'
 export PATH="$HOME/.bun/bin:$PATH"
-git clone https://github.com/kitayama-sugi/folinel-server.git
+git clone https://github.com/eliovenn/folinel-server.git
 cd folinel-server
 ```
 
@@ -44,7 +44,9 @@ bash deploy/systemd.sh existing
 bash deploy/systemd.sh new
 ```
 
-脚本从当前 Git 提交安装 API 的生产依赖，按所选模式执行 SQLite 初始化或停服迁移，再设置服务开机自启和异常退出后重启。成功时会输出本机健康检查结果。部署源码可以放在 `/root`，实际运行目录是 `/opt/folinel/current/apps/api`。
+脚本只发布当前 Git 提交，未提交／未追踪文件不会部署。请先提交并推送全部源码、锁文件与 `apps/api/drizzle-sqlite/` 迁移；真实 `.env`、SQLite 数据库和缓存不提交。新服务器克隆后无须单独安装 Node.js、构建管理网页或手动运行 Drizzle 生成器。
+
+脚本从当前 Git 提交安装 API 的生产依赖，按所选模式执行 SQLite 初始化或停服迁移，再设置服务开机自启和异常退出后重启。成功时会输出本机健康检查结果。`new` 自动执行全部已提交迁移创建空库，`existing` 在停服后升级已有库；两者均不会自动执行历史清空命令。部署源码可以放在 `/root`，实际运行目录是 `/opt/folinel/current/apps/api`。
 
 ```bash
 systemctl status folinel --no-pager
@@ -81,4 +83,19 @@ git pull --ff-only && bash deploy/systemd.sh existing
 
 新机运行 `bash deploy/systemd.sh config` 修正导入配置的权限，再执行 `bash deploy/systemd.sh existing`。本机健康检查通过后，切换 DNS 并通过 HTTPS 验证 `/health` 和原账号的内容库。
 
-[API 文档与开发入口](docs/README.md)
+[API 文档与开发入口](docs/README.md) · [本轮部署验证](docs/deployment-validation-2026-12-08.md)
+
+## 自动维护
+
+API 自动分批清理过期认证记录；新版客户端采用每客户端一条回执，已取消开发期90天升级等待，直接执行有界历史清理与过期游标恢复。升级前核对客户端部署状态和数据库迁移，详见 [存储自动维护](docs/storage-maintenance.md)。
+
+首次部署后执行以下命令，安装日志容量／保留期限与每日旧发布清理（依赖前文安装的 Python 3）。日志设置作用于系统 journald。
+
+```bash
+bash deploy/install-maintenance.sh
+systemctl status folinel-maintenance.timer --no-pager
+```
+
+旧目录只有具备管理标记且满足版本保护与7天条件才会清理；不会创建服务器备份。
+
+新安装没有账号；普通账号由客户端注册，需要管理后台时按 [首个超级管理员](docs/admin-bootstrap.md) 显式创建管理员。搬家需单独迁移 SQLite，`git clone` 不包含现有账号和文章。

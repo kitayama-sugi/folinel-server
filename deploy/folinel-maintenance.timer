@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Folinel release maintenance
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

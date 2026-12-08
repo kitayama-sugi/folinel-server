@@ -2,9 +2,25 @@
 
 同一账号在手机上保存后，服务器把内容写入 SQLite，再通过 SSE 通知在线设备。每台设备从 API 拉取变更，在本地写入成功后保存自己的同步位置。以下内容库路径均以 `/api/v1/account/library` 为前缀，使用已绑定设备的 `Authorization: Bearer …`。服务端从会话确定账号，管理员访问自己的内容库也遵循相同规则。
 
+## 正文磁盘压缩
+
+`library_body.data` 在服务端写入时使用 Zstd 级别 3（frame checksum）压缩为 SQLite BLOB，读取由 Drizzle 自定义字段还原。
+压缩对象是完整 `{ markdown, plainText, result }`，保留 HTML、解析结果与媒体 URL，HTTP 契约不变；这不是仅保留 Markdown 的格式裁剪。
+已有 TEXT JSON 可继续读取并在下一次保存时压缩。显式批量转换须停服后运行 `bun scripts/compress-library-bodies.ts /绝对路径/folinel.sqlite`；逐行验证还原，事务提交，重复执行跳过 BLOB。
+不新增 schema 迁移，不在启动时批量改库。回滚到压缩前代码前须先停服，以同一命令追加 `--restore-text` 把 BLOB 解压回 TEXT，验证完成后才能切旧版本。
+
+正文重存覆盖当前行；`library_change` 保存变更定位，按账号分批保留最近10,000条。新版 `library_upload_state` 按客户端保留最后回执及永久防重放水位，旧 `library_receipt` 不再新增。它们不是正文历史版本。过期游标通过完整快照恢复。
+
+## 批注、位置与回执存储优化
+
+划线／想法／短笔记共用的 `library_annotation.data`，以及 `library_position.data` 使用自适应 Zstd level 3：JSON 小于 128 字节直接保留 TEXT，其余仅在压缩后更小时写 BLOB。读取恢复完全相同的 JSON，查询键、版本、字段时钟与索引仍保持可查询字段。
+`library_receipt.digest` 由 64 字符 SHA-256 十六进制 TEXT 改为原始 32 字节 BLOB，业务层读取仍返回原十六进制摘要，重复提交／冲突判定不变。
+上述改动不改变列声明或 HTTP 契约。已有 TEXT 仍可读取；停服后运行 `bun scripts/optimize-library-storage.ts /绝对路径/folinel.sqlite` 批量转换；追加 `--restore-text` 可还原这三类字段，以便回滚至仅正文压缩版本。正文仍使用独立的维护命令。
+自动清理与开发期显式清空规则见下方“有界回执与过期游标”。
+
 ## 提交修改
 
-`POST /mutations` 每次接受一个 `{ operationId, change }`。创建对象时由客户端生成小写 UUID，离线操作在重试前保留原 `operationId`、对象 ID 和请求内容。成功返回 `{ "data": { "id": "…", "version": "12" } }`。回执中的版本描述这次操作的结果。账号可能还有其他设备的修改，本机的同步位置由下文的读取流程推进。
+`POST /mutations` 每次接受一个 `{ operationId, client: { id, sequence }, change }`。创建对象时由客户端生成小写 UUID，离线操作在重试前保留原 `operationId`、对象 ID 和请求内容。成功返回 `{ "data": { "id": "…", "version": "12" } }`。回执中的版本描述这次操作的结果。账号可能还有其他设备的修改，本机的同步位置由下文的读取流程推进。
 
 | `change.type` | 提交内容及效果 |
 | --- | --- |
@@ -19,14 +35,14 @@
 例如手机与电脑都读取了版本 `7` 的同一篇文章，分别提交下面两条请求，两端最后都会读到加星且带标签的文章。示例中的标签已存在。
 
 ```json
-{"operationId":"00000000-0000-4000-8000-000000000001","change":{"type":"entry.flags","id":"00000000-0000-4000-8000-000000000010","baseVersion":"7","isStarred":true}}
+{"operationId":"00000000-0000-4000-8000-000000000001","change":{"type":"entry.flags","id":"00000000-0000-4000-8000-000000000010","baseVersion":"7","isStarred":true},"client":{"id":"00000000-0000-4000-8000-000000000031","sequence":"1"}}
 ```
 
 ```json
-{"operationId":"00000000-0000-4000-8000-000000000002","change":{"type":"entry.tag","id":"00000000-0000-4000-8000-000000000010","baseVersion":"7","tagId":"00000000-0000-4000-8000-000000000020","enabled":true}}
+{"operationId":"00000000-0000-4000-8000-000000000002","change":{"type":"entry.tag","id":"00000000-0000-4000-8000-000000000010","baseVersion":"7","tagId":"00000000-0000-4000-8000-000000000020","enabled":true},"client":{"id":"00000000-0000-4000-8000-000000000032","sequence":"1"}}
 ```
 
-数据、账号版本、变更记录及操作回执在同一事务中提交。网络中断后重发同一请求可取回原回执，同一账号复用操作 ID 提交不同内容会收到 `409 LIBRARY_CONFLICT`。修改已被另一端更新的同一字段并产生不同值时也会发生冲突。客户端应取回当前详情、保留用户草稿，合并后以新版本和新操作 ID 提交。非法字段或游标返回 422，缺失或他人对象返回 404，认证及设备资格使用现有 401／403 错误。
+数据、账号版本、变更记录及操作回执在同一事务中提交。网络中断后重发同一请求可取回原回执，同一客户端复用已处理序号提交不同操作 ID 或内容会收到 `409 LIBRARY_CONFLICT`。修改已被另一端更新的同一字段并产生不同值时也会发生冲突。客户端应取回当前详情、保留用户草稿，合并后以新版本、新操作 ID 和新序号提交。非法字段或游标返回 422，缺失或他人对象返回 404，认证及设备资格使用现有 401／403 错误。
 
 ## 新设备首次同步
 
@@ -57,3 +73,10 @@
 已有 SQLite 库先停止 API，在 workspace 根目录运行 `bun run --cwd apps/api db:migrate` 再启动。迁移 `0005_library_content.sql` 创建内容表并将已有文件夹的最后版本纳入变更索引。仅对尚不存在的新文件使用 `db:init`。
 
 本次沿用项目锁定的 Elysia `2.0.0-rc.3`、Zod `4.6.7`、Drizzle ORM `0.45.2`、libSQL 客户端 `0.18.0`、Better Auth 及既有 SSE。复合外键约束同账号引用，字段冲突、幂等回执与同步游标由业务层维护。Flutter 使用结构化的解析结果、锚点及位置，可映射回 Drift 的 JSON 列。服务器保存文本、解析结果和媒体链接。字段来源与机器可读契约见[Flutter 字段对照](api-library-sync-fields.md)与[OpenAPI](api/openapi.json)。依赖依据见 [Drizzle 约束](https://orm.drizzle.team/docs/indexes-constraints)和 [Elysia 校验](https://next.elysiajs.com/essential/validation)。
+
+
+## 有界回执与过期游标（2026-12-08）
+
+新版 mutations 增加 `client: {id: UUID, sequence: 十进制正整数字符串}`，在客户端冻结请求时原子保存，串行上传。账号＋客户端仅保留最新操作回执；相同序号请求内容不同返回409，低于已处理序号返回409 `LIBRARY_OPERATION_EXPIRED`。开发期已取消90天过渡，所有缺少 `client` 的请求立即返回409 `LIBRARY_PROTOCOL_REQUIRED`，不读取旧回执或重放。
+
+部署后直接按账号分批保留最新10,000条变更，不再等待升级期。`GET /changes` 游标低于已清理下界返回410 `LIBRARY_CURSOR_EXPIRED`，客户端需暂存一致完整快照后事务应用，并保留本机待发修改。实施与部署见 [存储自动维护](storage-maintenance.md)。

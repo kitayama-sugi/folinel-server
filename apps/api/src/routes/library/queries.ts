@@ -6,6 +6,7 @@ import {
   libraryEntry as entries,
   libraryChange as events,
   libraryFolder as folders,
+  libraryRetention,
   libraryEntryTag as links,
   libraryAnnotation as notes,
   libraryPosition as positions,
@@ -13,6 +14,7 @@ import {
 } from '../../db/sqlite/schema';
 import { readSyncState } from '../sync-notifications/service';
 import { withOwner } from './access';
+import { LibraryError } from './errors';
 import { conflict, cursor, type Resource, required, scoped } from './journal';
 import type { changesQuery, page, snapshotQuery } from './model';
 
@@ -200,6 +202,12 @@ export function getChanges(auth: string, q: z.infer<typeof changesQuery>) {
       after = BigInt(q.afterVersion),
       until = BigInt(q.untilVersion ?? latest);
     if (after > until || until > latest) conflict();
+    const [retention] = await tx
+      .select({ floor: libraryRetention.changeFloor })
+      .from(libraryRetention)
+      .where(eq(libraryRetention.userId, owner));
+    if (after < (retention?.floor ?? 0n))
+      throw new LibraryError('LIBRARY_CURSOR_EXPIRED');
     const rows = await tx
       .select()
       .from(events)

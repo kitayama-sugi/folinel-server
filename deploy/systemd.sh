@@ -48,6 +48,8 @@ fi
 [[ -f $config ]] || fail '请先运行 bash deploy/systemd.sh config。'
 bun=$(command -v bun || true)
 [[ -x $bun ]] || fail '请在当前账号下安装项目指定的 Bun 并加入 PATH。'
+# 正文写入依赖 node:zlib 的 Zstd；在创建发布目录或停服前验证当前运行时。
+"$bun" -e 'import { zstdCompressSync, zstdDecompressSync } from "node:zlib"; const data=Buffer.from("Folinel"); if (!zstdDecompressSync(zstdCompressSync(data)).equals(data)) process.exit(1)' || fail '当前 Bun 不支持所需的 Zstd，请安装 README 指定的版本。'
 revision=$(git -C "$repo" rev-parse HEAD)
 release=$base/releases/$revision
 install -d -m 0755 "$base" "$base/releases"
@@ -59,6 +61,7 @@ if [[ ! -d $release ]]; then
   trap 'rm -rf -- "$stage"' EXIT
   git -C "$repo" archive "$revision" apps/api apps/admin/package.json package.json bun.lock | tar -x -C "$stage"
   install -m 0755 "$bun" "$stage/bun"
+  printf 'folinel-release-v1\n' > "$stage/.folinel-managed-release"
   chmod 0755 "$stage"
   (cd "$stage" && ./bun install --frozen-lockfile --production --filter @folinel/api)
   mv -T -- "$stage" "$release"

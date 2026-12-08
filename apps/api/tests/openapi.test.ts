@@ -56,6 +56,20 @@ describe('在线 OpenAPI 文档开关', () => {
     ).toBe(false);
   });
 
+  it('公开契约不包含服务器备份接口', async () => {
+    const response = await createApp(undefined, { docsEnabled: true }).handle(
+      new Request('http://localhost/docs/json'),
+    );
+    const document = (await response.json()) as {
+      paths: Record<string, unknown>;
+    };
+    expect(
+      Object.keys(document.paths).some((path) =>
+        path.startsWith('/api/v1/account/backups'),
+      ),
+    ).toBe(false);
+  });
+
   afterEach(() => {
     vi.unstubAllEnvs();
   });

@@ -205,6 +205,7 @@ try {
   const tagId = crypto.randomUUID();
   const mutation = {
     operationId: crypto.randomUUID(),
+    client: { id: crypto.randomUUID(), sequence: '1' },
     change: { type: 'tag.create', id: tagId, name: '同步标签' },
   };
   const base = '/api/v1/account/library';

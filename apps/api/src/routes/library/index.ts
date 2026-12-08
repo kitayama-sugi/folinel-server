@@ -31,11 +31,14 @@ const errors = {
   409: errorResponseModel(
     t.UnionEnum([
       'LIBRARY_CONFLICT',
+      'LIBRARY_OPERATION_EXPIRED',
+      'LIBRARY_PROTOCOL_REQUIRED',
       'FOLDER_NAME_TAKEN',
       'FOLDER_LIMIT',
       'FOLDER_CONFLICT',
     ]),
   ),
+  410: errorResponseModel(t.Literal('LIBRARY_CURSOR_EXPIRED')),
   422: errorResponseModel(t.Literal('INVALID_REQUEST')),
   500: errorResponseModel(t.Literal('INTERNAL_SERVER_ERROR')),
 };
@@ -90,7 +93,7 @@ export const libraryRoutes = new Elysia({
       },
       detail: detail(
         'applyLibraryMutation',
-        '保存一次本人内容变更，提交后通知其他设备',
+        '保存一次本人内容变更；必须携带client.id和递增sequence，缺少时返回LIBRARY_PROTOCOL_REQUIRED；提交后通知其他设备',
       ),
     },
     async ({ request, body }) => ({ data: await mutate(auth(request), body) }),

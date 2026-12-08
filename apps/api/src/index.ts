@@ -1,17 +1,23 @@
 import { createApp } from './app';
 import { authHandler } from './auth/config';
-import { closeDatabase, openDatabase } from './db/sqlite/runtime';
+import { closeDatabase, db, openDatabase } from './db/sqlite/runtime';
+import { StorageMaintenance } from './maintenance/storage';
 
 const port = Number(process.env.API_PORT ?? 8787);
 const hostname = process.env.API_HOST ?? '127.0.0.1';
 if (!Number.isInteger(port) || port < 1 || port > 65535)
   throw new Error('API_PORT 配置无效。');
 
+const maintenance = new StorageMaintenance(db);
 try {
   await openDatabase();
   const app = createApp(authHandler)
-    .onStop(() => closeDatabase())
+    .onStop(async () => {
+      await maintenance.stop();
+      await closeDatabase();
+    })
     .listen({ hostname, port });
+  maintenance.start();
   let stopping = false;
   const shutdown = async () => {
     if (stopping) return;
@@ -27,6 +33,7 @@ try {
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
 } catch {
+  await maintenance.stop();
   await closeDatabase().catch(() => {});
   process.stderr.write(
     'SQLite 服务启动失败，请检查数据库文件、显式初始化及服务配置。\n',

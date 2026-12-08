@@ -35,6 +35,30 @@ describe('API 存活检查与错误边界', () => {
     });
   });
 
+  it.each([
+    ['GET', '/api/v1/account/backups'],
+    [
+      'PUT',
+      '/api/v1/account/backups/Folinel-1796688000000-00000000-0000-4000-8000-000000000001.zip',
+    ],
+    [
+      'GET',
+      '/api/v1/account/backups/Folinel-1796688000000-00000000-0000-4000-8000-000000000001.zip',
+    ],
+    [
+      'DELETE',
+      '/api/v1/account/backups/Folinel-1796688000000-00000000-0000-4000-8000-000000000001.zip',
+    ],
+  ])('不提供服务器备份入口：%s %s', async (method, path) => {
+    const response = await createApp().handle(
+      new Request(`http://localhost${path}`, { method }),
+    );
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({
+      error: { code: 'NOT_FOUND', message: '接口不存在。' },
+    });
+  });
+
   it('响应校验失败仍返回脱敏的 500，不误报为请求参数错误', async () => {
     const app = createApp().get(
       '/invalid-response',

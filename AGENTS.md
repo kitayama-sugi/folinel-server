@@ -1,5 +1,26 @@
 # folinel-server 开发约定
 
+## 存储自动维护（2026-12-08）
+
+新版上传携带持久化 `client.id`／递增 `client.sequence`，每个客户端仅保留最后回执和拒绝旧请求的水位；该水位不能按年龄删除。用户确认尚未上线，取消90天升级期；缺少client的上传立即拒绝，旧回执只删除不新增。每账号变更从部署后直接分批保留最近10,000条。显式开发期清空使用 `scripts/clear-sync-history.ts`，删除历史与推进游标下界同事务，保留同步版本和新协议上传水位。过期游标返回410，客户端暂存完整快照并保护待发修改。API每分钟通过同一事务队列清理过期认证记录与轮询账号历史；不定时VACUUM，不清理业务内容、会员或审计。新增Drizzle迁移须停服显式升级；journald与旧发布目录维护通过 `deploy/install-maintenance.sh` 安装。完整规则见 `docs/storage-maintenance.md`。下方压缩阶段的历史保留描述由本节取代。
+
+## 批注与位置存储优化（2026-12-08）
+
+`library_annotation.data` 与 `library_position.data` 通过 `json-codec.ts` 采用有收益才压缩的 Zstd，短内容保留 TEXT；`library_receipt.digest` 通过 `digest-codec.ts` 保存原始 32 字节摘要，读取仍为原 64 字符摘要。协议与查询字段不变。停服批量转换／还原使用 `scripts/optimize-library-storage.ts`。现有业务索引保留，后续历史清理按上方自动维护规则执行。
+
+## 正文压缩（2026-12-08）
+
+正文通过 `db/sqlite/body-codec.ts` 在服务端按 Zstd 级别 3 无损压缩，`library_body.data` 实际存 BLOB，读取兼容已有 TEXT JSON。HTTP 正文契约不变，保留 Markdown、纯文本和解析结果。显式批量转换使用 `scripts/compress-library-bodies.ts`，须停服执行；回滚旧代码前先还原 TEXT。压缩阶段容量测试包含未清理的长期增长；后续清理按上方自动维护规则执行。
+
+
+## 当前存储与备份方向（2026-12-08）
+
+用户确认仅提供官方同步，备份由客户端保存在本地，不上传到本站。服务端已移除未发布的 ZIP 备份路由、文件存储、额度配置及相关契约；不提供 `/api/v1/account/backups`，不创建服务器备份目录。此决定取代此前多种同步目标与官方 ZIP 备份的开发草案。
+
+## 管理界面运行方式（2026-12-03）
+
+用户决定管理网页直接在本机运行使用，服务器继续只部署 API。使用 `bun run dev:admin` 在 `127.0.0.1:5173` 打开；通过仅供 Vite 读取的 `apps/admin/.env.local` 中 `ADMIN_API_TARGET` 选择本地演示 API 或服务器 API，服务器目标需与其 `BETTER_AUTH_URL` 来源一致。当前未配置远端目标时仍连接本机 8787 的演示 API；不能把演示数据描述为服务器真实数据。此决定取代管理网页公网静态托管的后续计划，当前不新增 Caddy 静态站点或管理网页部署步骤。
+
 ## 手机 App 扫码登录桌面（2026-12-03）
 
 用户已授权开始实现手机 App 扫码授权桌面登录，本步为服务端 API。复用 Better Auth 1.7.18 官方 deviceAuthorization；项目提供创建／轮询／查看／批准／拒绝五个入口，原生 `/api/auth/device*` 不开放。手机须有效绑定原 Bearer 并明确批准，桌面领取时复核手机与 Free 两台／有效 Pro 不限，码消费、会话、设备绑定及审计同事务。二维码仅含 userCode，私有 deviceCode 不进入二维码或日志。新增 `0006_daffy_natasha_romanoff` 迁移，已有库停服后显式升级，禁止启动自动迁移。手机／桌面 Flutter 的扫码、二维码与确认界面仍待接入。契约见 `docs/api-qr-login.md`。

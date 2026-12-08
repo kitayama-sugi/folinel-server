@@ -14,6 +14,10 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core';
 
+import { compressedBody } from './body-codec';
+import { compactDigest } from './digest-codec';
+import { compressedJson } from './json-codec';
+
 // 存储枚举保留历史方案；当前业务仅使用 Pro，Max／Lifetime 不再授权或核销。
 export const membershipPlans = ['pro', 'max', 'lifetime'] as const;
 
@@ -129,6 +133,7 @@ export const session = sqliteTable(
   },
   (table) => [
     index('session_userId_idx').on(table.userId),
+    index('session_expiry_idx').on(table.expiresAt, table.id),
     index('session_user_device_expiry_idx').on(
       table.userId,
       table.deviceId,
@@ -222,7 +227,10 @@ export const verification = sqliteTable(
       .$onUpdate(() => /* @__PURE__ */ new Date())
       .notNull(),
   },
-  (table) => [index('verification_identifier_idx').on(table.identifier)],
+  (table) => [
+    index('verification_identifier_idx').on(table.identifier),
+    index('verification_expiry_idx').on(table.expiresAt, table.id),
+  ],
 );
 
 export const membership = sqliteTable(
@@ -545,9 +553,7 @@ export const libraryBody = sqliteTable(
   {
     userId: libraryOwner(),
     entryId: text('entry_id').notNull(),
-    data: text('data', { mode: 'json' })
-      .$type<import('../../routes/library/model').Body>()
-      .notNull(),
+    data: compressedBody('data').notNull(),
   },
   (t) => [
     primaryKey({ columns: [t.userId, t.entryId] }),
@@ -585,9 +591,9 @@ export const libraryAnnotation = sqliteTable(
     userId: libraryOwner(),
     id: libraryId(),
     entryId: text('entry_id').notNull(),
-    data: text('data', { mode: 'json' })
-      .$type<import('../../routes/library/model').AnnotationData>()
-      .notNull(),
+    data: compressedJson<import('../../routes/library/model').AnnotationData>()(
+      'data',
+    ).notNull(),
     createdAt: text('created_at').notNull(),
     version: libraryVersion(),
     clocks: text('clocks', { mode: 'json' })
@@ -608,9 +614,9 @@ export const libraryPosition = sqliteTable(
   {
     userId: libraryOwner(),
     entryId: text('entry_id').notNull(),
-    data: text('data', { mode: 'json' })
-      .$type<import('../../routes/library/model').Position>()
-      .notNull(),
+    data: compressedJson<import('../../routes/library/model').Position>()(
+      'data',
+    ).notNull(),
     updatedAt: text('updated_at').notNull(),
     version: libraryVersion(),
   },
@@ -642,9 +648,32 @@ export const libraryReceipt = sqliteTable(
   {
     userId: libraryOwner(),
     operationId: text('operation_id').notNull(),
-    digest: text('digest').notNull(),
+    digest: compactDigest('digest').notNull(),
     id: libraryId(),
     version: libraryVersion(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.operationId] })],
 );
+
+// 串行上传客户端只保留最后一条回执；sequence 是永久拒绝更旧请求的水位。
+export const libraryUploadState = sqliteTable(
+  'library_upload_state',
+  {
+    userId: libraryOwner(),
+    clientId: text('client_id').notNull(),
+    sequence: decimalBigInt('sequence').notNull(),
+    operationId: text('operation_id').notNull(),
+    digest: compactDigest('digest').notNull(),
+    id: libraryId(),
+    version: libraryVersion(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.clientId] })],
+);
+
+export const libraryRetention = sqliteTable('library_retention', {
+  userId: libraryOwner().primaryKey(),
+  changeFloor: decimalBigInt('change_floor').notNull().default(sql`'0'`),
+  legacyReceiptsExpireAt: integer('legacy_receipts_expire_at', {
+    mode: 'timestamp_ms',
+  }).notNull(),
+});

@@ -198,7 +198,14 @@ export const change = z.discriminatedUnion('type', [
   obj({ type: z.literal('position.delete'), ...guarded }),
 ]);
 export type Change = z.infer<typeof change>;
-export const mutation = obj({ operationId: id, change });
+export const mutation = obj({
+  operationId: id,
+  client: obj({
+    id,
+    sequence: version.refine((value) => value !== '0'),
+  }).optional(),
+  change,
+});
 export const page = obj({
   afterId: id.optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),

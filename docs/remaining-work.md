@@ -1,5 +1,7 @@
 # 当前进度
 
+- 管理网页按用户最新决定只在本机运行，服务器仅部署 API。现有 Vite `/api` 代理已支持通过本机 `apps/admin/.env.local` 的 `ADMIN_API_TARGET` 切换目标；尚未配置服务器地址时继续使用本地演示数据，不推进管理网页公网托管。[本机使用说明](admin-web.md)
+
 - 手机 App 扫码登录桌面的服务端已完成：Better Auth 官方 Device Authorization 加项目设备绑定、Free 两台／有效 Pro 不限、批准手机复核、一次性领取和事务审计。48 项专项、全量 39 文件／1281 项 API 回归及 7 组后台浏览器流程通过；Bun 真实 HTTP 已验证扫码桌面接收 SSE 和内容补拉。新迁移 `0006_daffy_natasha_romanoff` 需已有库停服后显式执行，业务库未操作。Flutter 二维码／扫码／确认界面和真机验收仍待接入。[扫码登录契约](api-qr-login.md)
 
 - 服务端已完成 SQLite 迁移、账户与设备管理、会员、个人内容库和增量同步。接口和字段见[文档索引](README.md)。

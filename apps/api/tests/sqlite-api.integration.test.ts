@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,6 +14,8 @@ import { db } from '../src/db/sqlite/runtime';
 import * as tables from '../src/db/sqlite/schema';
 import { openSqliteStore } from '../src/db/sqlite/store';
 import * as smtp from '../src/email/smtp';
+import { clearSyncHistory } from '../src/maintenance/clear-sync-history';
+import { cleanLibraryOwner } from '../src/maintenance/storage';
 import { codeCreationLimiter } from '../src/routes/memberships/access';
 import { SYNC_NOTIFICATION_MAX_VERSION } from '../src/routes/sync-notifications/service';
 import { createSyncNotificationStreamHub } from '../src/routes/sync-notifications/stream-hub';
@@ -1639,11 +1641,235 @@ describe('内容库增量同步', () => {
       text: '正文',
     },
   });
+  const clients = new Map<
+    string,
+    { id: string; sequence: number; operations: Map<string, string> }
+  >();
   const send = (
     actor: Actor,
     change: unknown,
     operationId: string = randomUUID(),
-  ) => request(`${root}/mutations`, actor, 'POST', { operationId, change });
+  ) => {
+    let client = clients.get(actor.token);
+    if (!client) {
+      client = { id: randomUUID(), sequence: 0, operations: new Map() };
+      clients.set(actor.token, client);
+    }
+    const sequence =
+      client.operations.get(operationId) ?? String(++client.sequence);
+    client.operations.set(operationId, sequence);
+    return request(`${root}/mutations`, actor, 'POST', {
+      operationId,
+      client: { id: client.id, sequence },
+      change,
+    });
+  };
+  it('串行客户端只保留一条回执，最后重试幂等，迟到旧操作不能复活删除对象', async () => {
+    const actor = await seed(),
+      id = randomUUID(),
+      clientId = randomUUID();
+    const first = {
+      operationId: randomUUID(),
+      client: { id: clientId, sequence: '1' },
+      change: { type: 'tag.create', id, name: '最初' },
+    };
+    expect(
+      (await request(`${root}/mutations`, actor, 'POST', first)).status,
+    ).toBe(200);
+    const last = {
+      operationId: randomUUID(),
+      client: { id: clientId, sequence: '9007199254740993' },
+      change: { type: 'tag.delete', id, baseVersion: '1' },
+    };
+    const response = await request(`${root}/mutations`, actor, 'POST', last);
+    expect(response.status).toBe(200);
+    expect(
+      await (await request(`${root}/mutations`, actor, 'POST', last)).json(),
+    ).toEqual(await response.json());
+    expect(
+      await (await request(`${root}/mutations`, actor, 'POST', first)).json(),
+    ).toMatchObject({ error: { code: 'LIBRARY_OPERATION_EXPIRED' } });
+    expect((await request(`${root}/tags/${id}`, actor)).status).toBe(404);
+    expect(
+      await store.transaction((tx) =>
+        tx.select().from(tables.libraryUploadState),
+      ),
+    ).toHaveLength(1);
+    expect(
+      await store.transaction((tx) => tx.select().from(tables.libraryReceipt)),
+    ).toHaveLength(0);
+    expect(
+      (
+        await request(`${root}/mutations`, actor, 'POST', {
+          ...last,
+          change: first.change,
+        })
+      ).status,
+    ).toBe(409);
+    const other = await seed();
+    expect(
+      (await request(`${root}/mutations`, other, 'POST', first)).status,
+    ).toBe(200);
+  });
+  it('清理推进游标下界，过期客户端明确要求快照，删除仍体现在快照中', async () => {
+    const actor = await seed(),
+      id = randomUUID();
+    await send(actor, { type: 'tag.create', id, name: 'a' });
+    for (let i = 1; i <= 4; i++)
+      await send(actor, {
+        type: 'tag.rename',
+        id,
+        name: `a${i}`,
+        baseVersion: String(i),
+      });
+    await send(actor, { type: 'tag.delete', id, baseVersion: '5' });
+    expect(await cleanLibraryOwner(store, actor.id, 2)).toEqual({
+      changes: 4,
+      receipts: 0,
+    });
+    expect(
+      (await request(`${root}/changes?afterVersion=0`, actor)).status,
+    ).toBe(410);
+    expect(
+      await (await request(`${root}/changes?afterVersion=4`, actor)).json(),
+    ).toMatchObject({
+      data: {
+        nextVersion: '6',
+        changes: [{ version: '5' }, { version: '6', deleted: true }],
+      },
+    });
+    expect(
+      await (await request(`${root}/snapshot`, actor)).json(),
+    ).toMatchObject({ data: { version: '6', items: [] } });
+    expect(await cleanLibraryOwner(store, actor.id, 2)).toEqual({
+      changes: 0,
+      receipts: 0,
+    });
+  });
+  it('立即拒绝旧协议，清理前后都不会重新执行旧请求', async () => {
+    const actor = await seed(),
+      id = randomUUID(),
+      operationId = randomUUID();
+    const change = { type: 'tag.create', id, name: '旧请求' };
+    const digest = createHash('sha256')
+      .update(JSON.stringify({ id, name: '旧请求', type: 'tag.create' }))
+      .digest('hex');
+    await store.transaction((tx) =>
+      tx
+        .insert(tables.libraryReceipt)
+        .values({ userId: actor.id, operationId, digest, id, version: 1n }),
+    );
+    const requestBody = { operationId, change };
+    const rejectedBefore = await request(
+      `${root}/mutations`,
+      actor,
+      'POST',
+      requestBody,
+    );
+    expect(rejectedBefore.status).toBe(409);
+    expect(await rejectedBefore.json()).toMatchObject({
+      error: { code: 'LIBRARY_PROTOCOL_REQUIRED' },
+    });
+    expect((await cleanLibraryOwner(store, actor.id)).receipts).toBe(1);
+    const rejectedAfter = await request(
+      `${root}/mutations`,
+      actor,
+      'POST',
+      requestBody,
+    );
+    expect(rejectedAfter.status).toBe(409);
+    expect(await rejectedAfter.json()).toMatchObject({
+      error: { code: 'LIBRARY_PROTOCOL_REQUIRED' },
+    });
+    expect((await request(`${root}/tags/${id}`, actor)).status).toBe(404);
+  });
+
+  it('显式清空全部历史保留内容和新回执，旧游标失效且后续写入继续递增', async () => {
+    const actor = await seed(),
+      other = await seed(),
+      id = randomUUID();
+    await send(actor, { type: 'tag.create', id, name: '保留内容' });
+    await send(other, {
+      type: 'tag.create',
+      id: randomUUID(),
+      name: '另一个账号',
+    });
+    const before = await store.transaction((tx) =>
+      tx.select().from(tables.libraryUploadState),
+    );
+    expect(await clearSyncHistory(store)).toMatchObject({
+      applied: false,
+      changes: 2,
+    });
+    expect(
+      (await request(`${root}/changes?afterVersion=0`, actor)).status,
+    ).toBe(200);
+    await store.transaction((tx) =>
+      tx.run(
+        sql`create trigger fail_history_delete before delete on library_receipt begin select raise(abort,'test'); end`,
+      ),
+    );
+    await store.transaction((tx) =>
+      tx.insert(tables.libraryReceipt).values({
+        userId: actor.id,
+        operationId: randomUUID(),
+        digest: 'a'.repeat(64),
+        id,
+        version: 1n,
+      }),
+    );
+    await expect(clearSyncHistory(store, true)).rejects.toThrow();
+    expect(
+      (await request(`${root}/changes?afterVersion=0`, actor)).status,
+    ).toBe(200);
+    expect(
+      await store.transaction((tx) => tx.select().from(tables.libraryChange)),
+    ).toHaveLength(2);
+    await store.transaction((tx) =>
+      tx.run(sql`drop trigger fail_history_delete`),
+    );
+    expect(await clearSyncHistory(store, true)).toMatchObject({
+      applied: true,
+      changes: 2,
+      receipts: 1,
+    });
+    for (const owner of [actor, other]) {
+      const expired = await request(`${root}/changes?afterVersion=0`, owner);
+      expect(expired.status).toBe(410);
+      expect(await expired.json()).toMatchObject({
+        error: { code: 'LIBRARY_CURSOR_EXPIRED' },
+      });
+      expect(
+        await (await request(`${root}/snapshot`, owner)).json(),
+      ).toMatchObject({ data: { version: '1', items: [{ resource: 'tag' }] } });
+    }
+    expect(
+      await store.transaction((tx) =>
+        tx.select().from(tables.libraryUploadState),
+      ),
+    ).toEqual(before);
+    expect((await request(`${root}/tags/${id}`, actor)).status).toBe(200);
+    expect(await clearSyncHistory(store, true)).toMatchObject({
+      changes: 0,
+      receipts: 0,
+    });
+    expect(
+      (
+        await send(actor, {
+          type: 'tag.rename',
+          id,
+          baseVersion: '1',
+          name: '继续同步',
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      await (await request(`${root}/changes?afterVersion=1`, actor)).json(),
+    ).toMatchObject({
+      data: { nextVersion: '2', changes: [{ version: '2' }] },
+    });
+  });
+
   it('新设备从空快照开始，跨资源翻页读取本人详情并从快照版本追赶', async () => {
     const owner = await seed();
     const other = await seed('super_admin');
@@ -2136,7 +2362,7 @@ describe('内容库增量同步', () => {
     const signal = vi.spyOn(streamRuntime, 'publishSyncSignal');
     await store.transaction((tx) =>
       tx.run(
-        sql`create trigger fail_library_receipt before insert on library_receipt begin select raise(abort,'test'); end`,
+        sql`create trigger fail_library_receipt before insert on library_upload_state begin select raise(abort,'test'); end`,
       ),
     );
     expect((await send(owner, sample(id), key)).status).toBe(500);

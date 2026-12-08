@@ -5784,12 +5784,45 @@
                         "code": {
                           "enum": [
                             "LIBRARY_CONFLICT",
+                            "LIBRARY_OPERATION_EXPIRED",
+                            "LIBRARY_PROTOCOL_REQUIRED",
                             "FOLDER_NAME_TAKEN",
                             "FOLDER_LIMIT",
                             "FOLDER_CONFLICT"
                           ],
                           "type": "string",
                           "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Response for status 410",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "LIBRARY_CURSOR_EXPIRED"
                         },
                         "message": {
                           "type": "string"
@@ -6100,12 +6133,45 @@
                         "code": {
                           "enum": [
                             "LIBRARY_CONFLICT",
+                            "LIBRARY_OPERATION_EXPIRED",
+                            "LIBRARY_PROTOCOL_REQUIRED",
                             "FOLDER_NAME_TAKEN",
                             "FOLDER_LIMIT",
                             "FOLDER_CONFLICT"
                           ],
                           "type": "string",
                           "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Response for status 410",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "LIBRARY_CURSOR_EXPIRED"
                         },
                         "message": {
                           "type": "string"
@@ -6371,12 +6437,45 @@
                         "code": {
                           "enum": [
                             "LIBRARY_CONFLICT",
+                            "LIBRARY_OPERATION_EXPIRED",
+                            "LIBRARY_PROTOCOL_REQUIRED",
                             "FOLDER_NAME_TAKEN",
                             "FOLDER_LIMIT",
                             "FOLDER_CONFLICT"
                           ],
                           "type": "string",
                           "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Response for status 410",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "LIBRARY_CURSOR_EXPIRED"
                         },
                         "message": {
                           "type": "string"
@@ -6463,7 +6562,7 @@
     "/api/v1/account/library/mutations": {
       "post": {
         "operationId": "applyLibraryMutation",
-        "summary": "保存一次本人内容变更，提交后通知其他设备",
+        "summary": "保存一次本人内容变更；必须携带client.id和递增sequence，缺少时返回LIBRARY_PROTOCOL_REQUIRED；提交后通知其他设备",
         "tags": [
           "内容库"
         ],
@@ -6483,6 +6582,24 @@
                   "operationId": {
                     "type": "string",
                     "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                  },
+                  "client": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                      },
+                      "sequence": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]{0,18})$"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "sequence"
+                    ],
+                    "additionalProperties": false
                   },
                   "change": {
                     "oneOf": [
@@ -7698,6 +7815,24 @@
                     "type": "string",
                     "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
                   },
+                  "client": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                      },
+                      "sequence": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]{0,18})$"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "sequence"
+                    ],
+                    "additionalProperties": false
+                  },
                   "change": {
                     "oneOf": [
                       {
@@ -8911,6 +9046,24 @@
                   "operationId": {
                     "type": "string",
                     "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                  },
+                  "client": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                      },
+                      "sequence": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]{0,18})$"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "sequence"
+                    ],
+                    "additionalProperties": false
                   },
                   "change": {
                     "oneOf": [
@@ -10296,12 +10449,45 @@
                         "code": {
                           "enum": [
                             "LIBRARY_CONFLICT",
+                            "LIBRARY_OPERATION_EXPIRED",
+                            "LIBRARY_PROTOCOL_REQUIRED",
                             "FOLDER_NAME_TAKEN",
                             "FOLDER_LIMIT",
                             "FOLDER_CONFLICT"
                           ],
                           "type": "string",
                           "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Response for status 410",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "LIBRARY_CURSOR_EXPIRED"
                         },
                         "message": {
                           "type": "string"
@@ -10624,12 +10810,45 @@
                         "code": {
                           "enum": [
                             "LIBRARY_CONFLICT",
+                            "LIBRARY_OPERATION_EXPIRED",
+                            "LIBRARY_PROTOCOL_REQUIRED",
                             "FOLDER_NAME_TAKEN",
                             "FOLDER_LIMIT",
                             "FOLDER_CONFLICT"
                           ],
                           "type": "string",
                           "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Response for status 410",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "LIBRARY_CURSOR_EXPIRED"
                         },
                         "message": {
                           "type": "string"
@@ -10926,12 +11145,45 @@
                         "code": {
                           "enum": [
                             "LIBRARY_CONFLICT",
+                            "LIBRARY_OPERATION_EXPIRED",
+                            "LIBRARY_PROTOCOL_REQUIRED",
                             "FOLDER_NAME_TAKEN",
                             "FOLDER_LIMIT",
                             "FOLDER_CONFLICT"
                           ],
                           "type": "string",
                           "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Response for status 410",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "LIBRARY_CURSOR_EXPIRED"
                         },
                         "message": {
                           "type": "string"
@@ -11303,12 +11555,45 @@
                         "code": {
                           "enum": [
                             "LIBRARY_CONFLICT",
+                            "LIBRARY_OPERATION_EXPIRED",
+                            "LIBRARY_PROTOCOL_REQUIRED",
                             "FOLDER_NAME_TAKEN",
                             "FOLDER_LIMIT",
                             "FOLDER_CONFLICT"
                           ],
                           "type": "string",
                           "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Response for status 410",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "LIBRARY_CURSOR_EXPIRED"
                         },
                         "message": {
                           "type": "string"
@@ -12134,12 +12419,45 @@
                         "code": {
                           "enum": [
                             "LIBRARY_CONFLICT",
+                            "LIBRARY_OPERATION_EXPIRED",
+                            "LIBRARY_PROTOCOL_REQUIRED",
                             "FOLDER_NAME_TAKEN",
                             "FOLDER_LIMIT",
                             "FOLDER_CONFLICT"
                           ],
                           "type": "string",
                           "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Response for status 410",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "LIBRARY_CURSOR_EXPIRED"
                         },
                         "message": {
                           "type": "string"
@@ -12522,12 +12840,45 @@
                         "code": {
                           "enum": [
                             "LIBRARY_CONFLICT",
+                            "LIBRARY_OPERATION_EXPIRED",
+                            "LIBRARY_PROTOCOL_REQUIRED",
                             "FOLDER_NAME_TAKEN",
                             "FOLDER_LIMIT",
                             "FOLDER_CONFLICT"
                           ],
                           "type": "string",
                           "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Response for status 410",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "LIBRARY_CURSOR_EXPIRED"
                         },
                         "message": {
                           "type": "string"
@@ -12870,12 +13221,45 @@
                         "code": {
                           "enum": [
                             "LIBRARY_CONFLICT",
+                            "LIBRARY_OPERATION_EXPIRED",
+                            "LIBRARY_PROTOCOL_REQUIRED",
                             "FOLDER_NAME_TAKEN",
                             "FOLDER_LIMIT",
                             "FOLDER_CONFLICT"
                           ],
                           "type": "string",
                           "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Response for status 410",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "LIBRARY_CURSOR_EXPIRED"
                         },
                         "message": {
                           "type": "string"
@@ -13205,12 +13589,45 @@
                         "code": {
                           "enum": [
                             "LIBRARY_CONFLICT",
+                            "LIBRARY_OPERATION_EXPIRED",
+                            "LIBRARY_PROTOCOL_REQUIRED",
                             "FOLDER_NAME_TAKEN",
                             "FOLDER_LIMIT",
                             "FOLDER_CONFLICT"
                           ],
                           "type": "string",
                           "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Response for status 410",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "LIBRARY_CURSOR_EXPIRED"
                         },
                         "message": {
                           "type": "string"

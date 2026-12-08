@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { SqliteTransaction } from '../src/db/sqlite/client';
 import {
   assertSqliteSchemaCurrent,
   initializeSqliteDatabase,
@@ -54,6 +55,13 @@ describe('SQLite 启动版本检查只读且不自动迁移', () => {
   });
 });
 
+async function removeMaintenanceSchema(tx: SqliteTransaction) {
+  await tx.run(sql`drop table library_upload_state`);
+  await tx.run(sql`drop table library_retention`);
+  await tx.run(sql`drop index session_expiry_idx`);
+  await tx.run(sql`drop index verification_expiry_idx`);
+}
+
 describe('已有 SQLite 文件显式应用文件夹迁移', () => {
   it('保留原记录，支持重复运行，启动校验不会提前升级', async () => {
     const path = join(directory, 'api.sqlite');
@@ -61,6 +69,7 @@ describe('已有 SQLite 文件显式应用文件夹迁移', () => {
       await tx.run(
         sql`insert into blocked_email_domain(domain) values ('preserved.test')`,
       );
+      await removeMaintenanceSchema(tx);
       for (const table of [
         'device_code',
         'library_annotation',
@@ -75,7 +84,7 @@ describe('已有 SQLite 文件显式应用文件夹迁移', () => {
       ])
         await tx.run(sql`drop table ${sql.identifier(table)}`);
       await tx.run(
-        sql`delete from __drizzle_migrations where created_at in (select created_at from __drizzle_migrations order by created_at desc limit 3)`,
+        sql`delete from __drizzle_migrations where created_at not in (select created_at from __drizzle_migrations order by created_at limit 4)`,
       );
     });
     await expect(assertSqliteSchemaCurrent(store)).rejects.toThrow();
@@ -107,6 +116,7 @@ it('从 0004 升级保留已有文件夹并为首次补拉建立记录', async (
   const path = join(directory, 'api.sqlite'),
     id = '12345678-1234-4123-8123-123456789012';
   await store.transaction(async (tx) => {
+    await removeMaintenanceSchema(tx);
     for (const table of [
       'device_code',
       'library_annotation',
@@ -120,7 +130,7 @@ it('从 0004 升级保留已有文件夹并为首次补拉建立记录', async (
     ])
       await tx.run(sql`drop table ${sql.identifier(table)}`);
     await tx.run(
-      sql`delete from __drizzle_migrations where created_at in (select created_at from __drizzle_migrations order by created_at desc limit 2)`,
+      sql`delete from __drizzle_migrations where created_at not in (select created_at from __drizzle_migrations order by created_at limit 5)`,
     );
     await tx.run(
       sql`insert into user(id,name,email) values ('upgrade','测试','upgrade@example.test')`,
@@ -143,9 +153,10 @@ it('从 0004 升级保留已有文件夹并为首次补拉建立记录', async (
 it('从 0005 显式升级扫码表，保留账号、会话、会员与内容库记录', async () => {
   const path = join(directory, 'api.sqlite');
   await store.transaction(async (tx) => {
+    await removeMaintenanceSchema(tx);
     await tx.run(sql`drop table device_code`);
     await tx.run(
-      sql`delete from __drizzle_migrations where created_at=(select max(created_at) from __drizzle_migrations)`,
+      sql`delete from __drizzle_migrations where created_at not in (select created_at from __drizzle_migrations order by created_at limit 6)`,
     );
     await tx.run(
       sql`insert into user(id,name,email,email_verified) values ('qr-upgrade','保留账号','qr-upgrade@example.test',1)`,
@@ -177,5 +188,40 @@ it('从 0005 显式升级扫码表，保留账号、会话、会员与内容库�
   expect(await snapshot()).toEqual(before);
   expect(
     await store.transaction((tx) => tx.all(sql`select * from device_code`)),
+  ).toEqual([]);
+});
+
+it('从当前0006正式版本显式升级维护表，保留已有回执和内容，重复升级无操作', async () => {
+  const path = join(directory, 'api.sqlite');
+  await store.transaction(async (tx) => {
+    await removeMaintenanceSchema(tx);
+    await tx.run(
+      sql`delete from __drizzle_migrations where created_at not in (select created_at from __drizzle_migrations order by created_at limit 7)`,
+    );
+    await tx.run(
+      sql`insert into user(id,name,email) values ('storage','preserved','storage@example.test')`,
+    );
+    await tx.run(
+      sql`insert into library_receipt(user_id,operation_id,digest,id,version) values ('storage','op','digest','id','9223372036854775807')`,
+    );
+  });
+  const before = await store.transaction((tx) =>
+    tx.all(sql`select * from library_receipt`),
+  );
+  expect(await upgradeSqliteDatabase(path)).toBe(true);
+  expect(await upgradeSqliteDatabase(path)).toBe(false);
+  await assertSqliteSchemaCurrent(store);
+  expect(
+    await store.transaction((tx) => tx.all(sql`select * from library_receipt`)),
+  ).toEqual(before);
+  expect(
+    await store.transaction((tx) =>
+      tx.all(sql`select * from library_upload_state`),
+    ),
+  ).toEqual([]);
+  expect(
+    await store.transaction((tx) =>
+      tx.all(sql`select * from library_retention`),
+    ),
   ).toEqual([]);
 });
