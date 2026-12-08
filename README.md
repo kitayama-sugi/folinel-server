@@ -10,7 +10,7 @@
 apt-get update && apt-get install -y git curl unzip openssl iproute2 util-linux ca-certificates python3 nano
 curl -fsSL https://bun.com/install | bash -s 'bun-v1.4.4'
 export PATH="$HOME/.bun/bin:$PATH"
-git clone https://github.com/eliovenn/folinel-server.git
+git clone https://github.com/kitayama-sugi/folinel-server.git
 cd folinel-server
 ```
 
