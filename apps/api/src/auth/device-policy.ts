@@ -3,7 +3,7 @@ import { APIError } from 'better-auth/api';
 import { z } from 'zod';
 
 type DeviceMembership = {
-  plan: 'pro' | 'max' | 'lifetime';
+  plan: 'pro' | 'pro_plus' | 'max' | 'lifetime';
   expiresAt: Date | null;
 };
 type DeviceFailure = 'invalid' | 'credential' | 'limit';
@@ -75,10 +75,10 @@ export function deviceLimitFor(
   now = Date.now(),
 ): typeof FREE_DEVICE_LIMIT | null {
   if (!Number.isFinite(now)) throw new Error('设备额度的会员数据异常。');
-  // 历史方案仅保留存储；只有有效 Pro 能解除设备数量限制。
+  // 历史方案仅保留存储；有效 Pro／Pro+ 能解除设备数量限制。
   for (const row of rows) {
     if (
-      row.plan === 'pro' &&
+      (row.plan === 'pro' || row.plan === 'pro_plus') &&
       (!(row.expiresAt instanceof Date) ||
         !Number.isFinite(row.expiresAt.getTime()))
     )
@@ -86,7 +86,7 @@ export function deviceLimitFor(
   }
   return rows.some(
     (row) =>
-      row.plan === 'pro' &&
+      (row.plan === 'pro' || row.plan === 'pro_plus') &&
       row.expiresAt !== null &&
       row.expiresAt.getTime() > now,
   )

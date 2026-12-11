@@ -18,8 +18,8 @@ import { compressedBody } from './body-codec';
 import { compactDigest } from './digest-codec';
 import { compressedJson } from './json-codec';
 
-// 存储枚举保留历史方案；当前业务仅使用 Pro，Max／Lifetime 不再授权或核销。
-export const membershipPlans = ['pro', 'max', 'lifetime'] as const;
+// 存储枚举保留历史方案；当前业务使用 Pro／Pro+，Max／Lifetime 不再授权或核销。
+export const membershipPlans = ['pro', 'pro_plus', 'max', 'lifetime'] as const;
 
 // SQLite 的类型亲和性不拒绝小数／文本；时间还须能安全映射为 Date。
 const nowMilliseconds = sql`(cast(unixepoch('subsecond') * 1000 as integer))`;
@@ -252,11 +252,11 @@ export const membership = sqliteTable(
     primaryKey({ columns: [table.userId, table.plan] }),
     check(
       'membership_plan_check',
-      sql`${table.plan} in ('pro', 'max', 'lifetime')`,
+      sql`${table.plan} in ('pro', 'pro_plus', 'max', 'lifetime')`,
     ),
     check(
       'membership_expiry_shape',
-      sql`(${table.plan} = 'lifetime' and ${table.expiresAt} is null) or (${table.plan} in ('pro', 'max') and ${validMilliseconds(table.expiresAt)})`,
+      sql`(${table.plan} = 'lifetime' and ${table.expiresAt} is null) or (${table.plan} in ('pro', 'pro_plus', 'max') and ${validMilliseconds(table.expiresAt)})`,
     ),
     check(
       'membership_time_shape',
@@ -305,7 +305,7 @@ export const redemptionCode = sqliteTable(
     ),
     check(
       'redemption_code_plan_check',
-      sql`${table.plan} in ('pro', 'max', 'lifetime')`,
+      sql`${table.plan} in ('pro', 'pro_plus', 'max', 'lifetime')`,
     ),
     check(
       'redemption_code_secret_shape',
@@ -313,7 +313,7 @@ export const redemptionCode = sqliteTable(
     ),
     check(
       'redemption_code_benefit_shape',
-      sql`(${table.plan} in ('pro', 'max') and typeof(${table.durationDays}) = 'integer' and ${table.durationDays} between 1 and 3650 and ${table.giftPoints} is null) or (${table.plan} = 'lifetime' and ${table.durationDays} is null and typeof(${table.giftPoints}) = 'integer' and ${table.giftPoints} between 1 and 1000000)`,
+      sql`(${table.plan} in ('pro', 'pro_plus', 'max') and typeof(${table.durationDays}) = 'integer' and ${table.durationDays} between 1 and 3650 and ${table.giftPoints} is null) or (${table.plan} = 'lifetime' and ${table.durationDays} is null and typeof(${table.giftPoints}) = 'integer' and ${table.giftPoints} between 1 and 1000000)`,
     ),
     check(
       'redemption_code_disable_shape',
@@ -321,7 +321,7 @@ export const redemptionCode = sqliteTable(
     ),
     check(
       'redemption_code_redeem_shape',
-      sql`(${table.redeemedAt} is null and ${table.redeemedByUserId} is null and ${table.redeemedExpiresAt} is null) or (${table.redeemedAt} is not null and ${table.redeemedByUserId} is not null and ${table.disabledAt} is null and ((${table.plan} = 'lifetime' and ${table.redeemedExpiresAt} is null) or (${table.plan} in ('pro', 'max') and ${validMilliseconds(table.redeemedExpiresAt)})))`,
+      sql`(${table.redeemedAt} is null and ${table.redeemedByUserId} is null and ${table.redeemedExpiresAt} is null) or (${table.redeemedAt} is not null and ${table.redeemedByUserId} is not null and ${table.disabledAt} is null and ((${table.plan} = 'lifetime' and ${table.redeemedExpiresAt} is null) or (${table.plan} in ('pro', 'pro_plus', 'max') and ${validMilliseconds(table.redeemedExpiresAt)})))`,
     ),
     check(
       'redemption_code_time_shape',
@@ -677,3 +677,127 @@ export const libraryRetention = sqliteTable('library_retention', {
     mode: 'timestamp_ms',
   }).notNull(),
 });
+
+// 月度额度与调用独立于历史一次赠点；业务写入全部使用共享事务队列。
+export const aiSubscription = sqliteTable(
+  'ai_subscription',
+  {
+    userId: text('user_id')
+      .primaryKey()
+      .notNull()
+      .references(() => user.id, { onDelete: 'restrict' }),
+    anchorAt: integer('anchor_at', { mode: 'timestamp_ms' }).notNull(),
+  },
+  (t) => [check('ai_subscription_time', validMilliseconds(t.anchorAt))],
+);
+
+export const aiPeriod = sqliteTable(
+  'ai_period',
+  {
+    id: text('id').primaryKey().notNull().$defaultFn(randomUUID),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'restrict' }),
+    anchorAt: integer('anchor_at', { mode: 'timestamp_ms' }).notNull(),
+    startsAt: integer('starts_at', { mode: 'timestamp_ms' }).notNull(),
+    endsAt: integer('ends_at', { mode: 'timestamp_ms' }).notNull(),
+    grantedUnits: integer('granted_units').notNull(),
+    reservedUnits: integer('reserved_units').notNull().default(0),
+    spentUnits: integer('spent_units').notNull().default(0),
+  },
+  (t) => [
+    unique().on(t.userId, t.anchorAt, t.startsAt),
+    unique().on(t.userId, t.id),
+    check(
+      'ai_period_time',
+      sql`${validMilliseconds(t.anchorAt)} and ${validMilliseconds(t.startsAt)} and ${validMilliseconds(t.endsAt)} and ${t.startsAt} >= ${t.anchorAt} and ${t.endsAt} > ${t.startsAt}`,
+    ),
+    check(
+      'ai_period_balance',
+      sql`typeof(${t.grantedUnits}) = 'integer' and ${t.grantedUnits} between 1 and 1000000000000 and typeof(${t.reservedUnits}) = 'integer' and ${t.reservedUnits} >= 0 and typeof(${t.spentUnits}) = 'integer' and ${t.spentUnits} >= 0 and ${t.reservedUnits} + ${t.spentUnits} <= ${t.grantedUnits}`,
+    ),
+  ],
+);
+
+export const aiRequest = sqliteTable(
+  'ai_request',
+  {
+    id: text('id').primaryKey().notNull().$defaultFn(randomUUID),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'restrict' }),
+    requestId: text('request_id').notNull(),
+    digest: text('digest').notNull(),
+    periodId: text('period_id').notNull(),
+    state: text('state', {
+      enum: ['reserved', 'settled', 'released'],
+    }).notNull(),
+    inputCharacters: integer('input_characters').notNull(),
+    outputLimit: integer('output_limit').notNull(),
+    outputCharacters: integer('output_characters').notNull().default(0),
+    inputRate: integer('input_rate').notNull(),
+    outputRate: integer('output_rate').notNull(),
+    priceVersion: text('price_version').notNull(),
+    reservedUnits: integer('reserved_units').notNull(),
+    chargedUnits: integer('charged_units').notNull().default(0),
+    outcome: text('outcome', { enum: ['completed', 'cancelled', 'failed'] }),
+    createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
+    finishedAt: integer('finished_at', { mode: 'timestamp_ms' }),
+  },
+  (t) => [
+    unique().on(t.userId, t.requestId),
+    unique().on(t.userId, t.periodId, t.id),
+    foreignKey({
+      columns: [t.userId, t.periodId],
+      foreignColumns: [aiPeriod.userId, aiPeriod.id],
+    }),
+    index('ai_request_user_created').on(t.userId, t.createdAt, t.id),
+    check('ai_request_digest', validHash(t.digest)),
+    check(
+      'ai_request_characters',
+      sql`typeof(${t.inputCharacters}) = 'integer' and ${t.inputCharacters} between 1 and 1000000 and typeof(${t.outputLimit}) = 'integer' and ${t.outputLimit} between 1 and 100000 and typeof(${t.outputCharacters}) = 'integer' and ${t.outputCharacters} between 0 and ${t.outputLimit}`,
+    ),
+    check(
+      'ai_request_rates',
+      sql`typeof(${t.inputRate}) = 'integer' and ${t.inputRate} between 1 and 1000000 and typeof(${t.outputRate}) = 'integer' and ${t.outputRate} between 1 and 1000000`,
+    ),
+    check(
+      'ai_request_amount',
+      sql`typeof(${t.reservedUnits}) = 'integer' and ${t.reservedUnits} = ${t.inputCharacters} * ${t.inputRate} + ${t.outputLimit} * ${t.outputRate} and typeof(${t.chargedUnits}) = 'integer' and ${t.chargedUnits} between 0 and ${t.reservedUnits}`,
+    ),
+    check(
+      'ai_request_state',
+      sql`(${t.state} = 'reserved' and ${t.finishedAt} is null and ${t.outcome} is null and ${t.chargedUnits} = 0 and ${t.outputCharacters} = 0) or (${t.state} = 'settled' and ${t.finishedAt} is not null and ${t.outcome} is not null and ${t.outcome} in ('completed', 'cancelled') and ${t.chargedUnits} = ${t.inputCharacters} * ${t.inputRate} + ${t.outputCharacters} * ${t.outputRate}) or (${t.state} = 'released' and ${t.finishedAt} is not null and ${t.outcome} is not null and ${t.outcome} in ('failed', 'cancelled') and ${t.chargedUnits} = 0)`,
+    ),
+    check(
+      'ai_request_time',
+      sql`${validMilliseconds(t.createdAt)} and (${t.finishedAt} is null or (${validMilliseconds(t.finishedAt)} and ${t.finishedAt} >= ${t.createdAt}))`,
+    ),
+  ],
+);
+
+export const aiLedger = sqliteTable(
+  'ai_ledger',
+  {
+    id: text('id').primaryKey().notNull().$defaultFn(randomUUID),
+    userId: text('user_id').notNull(),
+    periodId: text('period_id').notNull(),
+    requestId: text('request_id').notNull(),
+    phase: text('phase', { enum: ['reserve', 'finish'] }).notNull(),
+    reservedDelta: integer('reserved_delta').notNull(),
+    spentDelta: integer('spent_delta').notNull(),
+    createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
+  },
+  (t) => [
+    unique().on(t.requestId, t.phase),
+    foreignKey({
+      columns: [t.userId, t.periodId, t.requestId],
+      foreignColumns: [aiRequest.userId, aiRequest.periodId, aiRequest.id],
+    }),
+    check(
+      'ai_ledger_delta',
+      sql`typeof(${t.reservedDelta}) = 'integer' and typeof(${t.spentDelta}) = 'integer' and ((${t.phase} = 'reserve' and ${t.reservedDelta} > 0 and ${t.spentDelta} = 0) or (${t.phase} = 'finish' and ${t.reservedDelta} < 0 and ${t.spentDelta} between 0 and -${t.reservedDelta}))`,
+    ),
+    check('ai_ledger_time', validMilliseconds(t.createdAt)),
+  ],
+);

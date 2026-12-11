@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { createTransactionAuth } from '../../auth/config';
 import {
@@ -9,7 +9,7 @@ import {
   requireAdminSession,
 } from '../../auth/management-policy';
 import { db } from '../../db/sqlite/runtime';
-import { membership, user } from '../../db/sqlite/schema';
+import { aiSubscription, membership, user } from '../../db/sqlite/schema';
 import {
   assertCodeRow,
   type CodeRow,
@@ -25,7 +25,7 @@ import {
 export type MembershipProfile = {
   userId: string;
   memberships: Array<{
-    plan: 'pro';
+    plan: 'pro' | 'pro_plus';
     active: boolean;
     expiresAt: string | null;
   }>;
@@ -38,10 +38,15 @@ export async function readMembershipProfile(
   const rows = await database
     .select()
     .from(membership)
-    .where(and(eq(membership.userId, userId), eq(membership.plan, 'pro')));
+    .where(
+      and(
+        eq(membership.userId, userId),
+        inArray(membership.plan, ['pro', 'pro_plus']),
+      ),
+    );
   for (const row of rows) {
     if (
-      row.plan !== 'pro' ||
+      !['pro', 'pro_plus'].includes(row.plan) ||
       !validMembershipDate(row.createdAt) ||
       !validMembershipDate(row.updatedAt) ||
       row.updatedAt.getTime() < row.createdAt.getTime() ||
@@ -50,18 +55,16 @@ export async function readMembershipProfile(
     )
       throw new Error('会员记录结构异常。');
   }
-  const record = rows[0];
   return {
     userId,
-    memberships: [
-      {
-        plan: 'pro',
-        active: Boolean(
-          record && (record.expiresAt?.getTime() ?? 0) > now.getTime(),
-        ),
+    memberships: (['pro', 'pro_plus'] as const).map((plan) => {
+      const record = rows.find((row) => row.plan === plan);
+      return {
+        plan,
+        active: (record?.expiresAt?.getTime() ?? 0) > now.getTime(),
         expiresAt: record?.expiresAt?.toISOString() ?? null,
-      },
-    ],
+      };
+    }),
   };
 }
 
@@ -161,5 +164,18 @@ export async function applyMembershipCode(
     saved.updatedAt.getTime() !== now.getTime()
   )
     throw new Error('会员权益未正确保存。');
+  // 续费不重置月度锚点；过期后重开建立新的额度周期。
+  if (
+    code.plan === 'pro_plus' &&
+    (!previous?.expiresAt || previous.expiresAt <= now)
+  ) {
+    await database
+      .insert(aiSubscription)
+      .values({ userId, anchorAt: now })
+      .onConflictDoUpdate({
+        target: aiSubscription.userId,
+        set: { anchorAt: now },
+      });
+  }
   return expiresAt;
 }

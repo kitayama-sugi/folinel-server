@@ -60,6 +60,16 @@ curl -fsS http://127.0.0.1:8787/health
 
 ```caddyfile
 api.example.com {
+    @apiJson {
+        path /api/*
+        not path /api/v1/account/sync-notifications/stream
+    }
+    encode @apiJson gzip {
+        minimum_length 512
+        match {
+            header Content-Type application/json*
+        }
+    }
     reverse_proxy 127.0.0.1:8787
 }
 ```
@@ -70,6 +80,10 @@ curl -fsS https://api.example.com/health
 ```
 
 预期返回 `{"data":{"status":"ok"}}`。
+
+普通 `/api/*` JSON 响应在客户端接受 gzip 且正文超过 512 字节时压缩；响应保留解压后的 JSON 契约，并返回 `Content-Encoding: gzip` 与 `Vary: Accept-Encoding`。不支持 gzip 的客户端、小响应及非 JSON 响应保持原样。SSE 路径显式排除，其他 `text/event-stream` 响应也不会匹配 JSON 压缩，避免影响即时通知。数据库 Zstd 压缩与这里的 HTTP gzip 是两层独立机制。
+
+修改已有 Caddy 配置前保留配置回滚副本，先 `caddy validate`，通过后仅 `systemctl reload caddy` 平滑重载；不需要重启 API、迁移数据库或修改客户端。实际部署与传输验证见 [HTTP JSON 压缩](docs/http-json-compression-2026-12-10.md)。
 
 ## 更新和换机
 

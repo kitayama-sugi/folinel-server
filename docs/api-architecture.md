@@ -22,7 +22,8 @@ apps/api/src/
 │   ├── auth-password-reset/  # 找回密码申请／确认
 │   ├── account/              # 本人密码、邮箱、会话、设备等入口
 │   ├── admin/                # 管理 HTTP 入口，复用领域服务
-│   ├── memberships/          # 独立方案、期限和一次赠点
+│   ├── memberships/          # Pro／Pro+ 独立期限与权益
+│   ├── ai-points/            # 月度额度、字数计费及内部预留／结算
 │   ├── redemption-codes/     # 超管码管理与本人核销
 │   ├── audit/                # 超管只读筛选及游标分页
 │   ├── library/              # 数据写入、字段版本、变更索引、快照与详情

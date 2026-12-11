@@ -56,6 +56,13 @@ describe('SQLite 启动版本检查只读且不自动迁移', () => {
 });
 
 async function removeMaintenanceSchema(tx: SqliteTransaction) {
+  for (const table of [
+    'ai_ledger',
+    'ai_request',
+    'ai_period',
+    'ai_subscription',
+  ])
+    await tx.run(sql`drop table ${sql.identifier(table)}`);
   await tx.run(sql`drop table library_upload_state`);
   await tx.run(sql`drop table library_retention`);
   await tx.run(sql`drop index session_expiry_idx`);

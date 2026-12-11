@@ -170,10 +170,16 @@ test("普通管理员限制、窄屏深色与普通账号拒绝", async ({ page 
   await logout(page)
 })
 
-test("生成一次性原文、查询和停用兑换码，域名增删与审计", async ({ page }) => {
+test("生成Pro+一次性原文、查询和停用兑换码，域名增删与审计", async ({
+  page,
+}) => {
   await login(page)
   await page.getByRole("link", { name: "兑换码", exact: true }).click()
   await page.getByRole("button", { name: "生成兑换码", exact: true }).click()
+  await page
+    .getByRole("dialog")
+    .getByRole("combobox", { name: "会员方案", exact: true })
+    .selectOption("pro_plus")
   await page.getByLabel("数量", { exact: true }).fill("2")
   await page.getByRole("button", { name: "确认生成", exact: true }).click()
   await expect(
@@ -327,7 +333,7 @@ test("角色被撤销后及时隐藏管理数据，错误密码不建立会话",
   await logout(page)
 })
 
-test("会员详情只展示 Free／Pro 与对应设备额度", async ({ page }) => {
+test("会员详情展示当前档位、Pro／Pro+各自期限与设备额度", async ({ page }) => {
   await login(page)
   for (const sample of [
     {
@@ -355,13 +361,17 @@ test("会员详情只展示 Free／Pro 与对应设备额度", async ({ page }) 
       .getByRole("button", { name: `查看 ${sample.email}`, exact: true })
       .click()
     const membership = page.locator(".membership-grid")
+    await expect(page.locator(".membership-current")).toContainText(
+      `当前方案：${sample.plan}`
+    )
+    await expect(page.locator(".membership-current")).toContainText(
+      sample.limit
+    )
     await expect(
-      membership.getByText(sample.plan, { exact: true })
+      membership.getByText(sample.expiry, {
+        exact: sample.expiry === "尚未开通 Pro",
+      })
     ).toBeVisible()
-    await expect(
-      membership.getByText(sample.limit, { exact: true })
-    ).toBeVisible()
-    await expect(membership.getByText(sample.expiry)).toBeVisible()
     await expect(membership).not.toContainText(/Max|Lifetime|赠点/)
     if (sample.plan === "Pro") {
       await page.screenshot({ path: "test-results/admin-pro-detail.png" })
@@ -371,7 +381,9 @@ test("会员详情只展示 Free／Pro 与对应设备额度", async ({ page }) 
   await page.getByRole("link", { name: "兑换码", exact: true }).click()
   await page.getByRole("button", { name: "生成兑换码", exact: true }).click()
   await expect(
-    page.getByText("Pro 按固定 24 小时天数续期，有效期内不限登录设备。")
+    page.getByText(
+      "Pro／Pro+ 按固定 24 小时天数续期。Pro+ 按开通日刷新月度 AI 点数，提前续费不额外发点。"
+    )
   ).toBeVisible()
   await expect(page.getByLabel("会员天数")).toBeVisible()
   await expect(page.getByLabel("首次一次赠点")).toHaveCount(0)

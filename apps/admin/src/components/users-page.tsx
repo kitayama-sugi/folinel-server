@@ -5,6 +5,7 @@ import { api, dateTime, formFilters, queryString } from "@/lib/api"
 import type { AdminProfile } from "@/lib/admin-profile"
 import {
   roleNames,
+  planNames,
   type User,
   type UserDetail,
   type UserPage,
@@ -236,6 +237,15 @@ function UserDialog({
     queryFn: ({ signal }) =>
       api<Memberships>(`${base}/memberships`, { signal }),
   })
+  const effectivePlan = membership.data?.memberships.some(
+    (item) => item.plan === "pro_plus" && item.active
+  )
+    ? "Pro+"
+    : membership.data?.memberships.some(
+          (item) => item.plan === "pro" && item.active
+        )
+      ? "Pro"
+      : "Free"
   const target = detail.data ?? user
   const canManage =
     target.id !== profile.id &&
@@ -310,17 +320,21 @@ function UserDialog({
             />
             {membership.data && !membership.error && (
               <>
+                <p className="membership-current">
+                  当前方案：{effectivePlan} ·{" "}
+                  {effectivePlan === "Free" ? "最多两台设备" : "设备不限"}
+                </p>
                 <div className="membership-grid">
                   {membership.data.memberships.map((item) => (
                     <div key={item.plan}>
-                      <strong>{item.active ? "Pro" : "Free"}</strong>
+                      <strong>{planNames[item.plan]}</strong>
                       <Badge tone={item.active ? "positive" : "neutral"}>
-                        {item.active ? "设备不限" : "最多两台设备"}
+                        {item.active ? "有效 · 设备不限" : "未生效"}
                       </Badge>
                       <span>
                         {item.expiresAt
-                          ? `Pro ${item.active ? "到期时间" : "已到期"}：${dateTime(item.expiresAt)}`
-                          : "尚未开通 Pro"}
+                          ? `${planNames[item.plan]} ${item.active ? "到期时间" : "已到期"}：${dateTime(item.expiresAt)}`
+                          : `尚未开通 ${planNames[item.plan]}`}
                       </span>
                     </div>
                   ))}

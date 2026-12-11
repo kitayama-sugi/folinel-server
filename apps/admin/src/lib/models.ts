@@ -33,9 +33,10 @@ export type Session = {
   ipAddress: string | null
   userAgent: string | null
 }
-export type Plan = "pro"
+export type Plan = "pro" | "pro_plus"
 export const planNames: Record<Plan, string> = {
   pro: "Pro",
+  pro_plus: "Pro+",
 }
 export type Memberships = {
   userId: string

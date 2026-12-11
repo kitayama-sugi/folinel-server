@@ -6,6 +6,7 @@ import {
   desc,
   eq,
   gt,
+  inArray,
   isNotNull,
   isNull,
   lte,
@@ -55,12 +56,12 @@ const common = {
 const benefitInput = z
   .object({
     ...common,
-    plan: z.literal('pro'),
+    plan: z.enum(['pro', 'pro_plus']),
     durationDays: z.number().int().min(1).max(3650),
   })
   .strict();
 export type CodeBenefit = {
-  plan: 'pro';
+  plan: 'pro' | 'pro_plus';
   durationDays: number;
   count?: number;
   expiresAt?: string | null;
@@ -77,7 +78,7 @@ const idInput = z.uuid().transform((value) => value.toLowerCase());
 const codeFilters = z.object({
   limit: z.number().int().min(1).max(100),
   offset: z.number().int().min(0).max(1_000_000),
-  plan: z.literal('pro').optional(),
+  plan: z.enum(['pro', 'pro_plus']).optional(),
   status: z.enum(['available', 'expired', 'disabled', 'redeemed']).optional(),
   batchId: idInput.optional(),
 });
@@ -233,7 +234,9 @@ export async function listRedemptionCodes(
                 : undefined;
       const where = and(
         state,
-        eq(redemptionCode.plan, 'pro'),
+        filter.plan
+          ? eq(redemptionCode.plan, filter.plan)
+          : inArray(redemptionCode.plan, ['pro', 'pro_plus']),
         filter.batchId ? eq(redemptionCode.batchId, filter.batchId) : undefined,
       );
       const rows = await transaction
@@ -290,7 +293,8 @@ export async function getRedemptionCode(
         .select()
         .from(redemptionCode)
         .where(eq(redemptionCode.id, parsed.data));
-      if (code?.plan !== 'pro') throw new MembershipRejected('code_missing');
+      if (!code || !['pro', 'pro_plus'].includes(code.plan))
+        throw new MembershipRejected('code_missing');
       if (code.id !== parsed.data) throw new Error('兑换码详情查询目标不符。');
       return { status: 'ok' as const, data: codeView(code, new Date()) };
     });
@@ -321,7 +325,8 @@ export async function disableRedemptionCode(
         .select()
         .from(redemptionCode)
         .where(eq(redemptionCode.id, parsed.data.codeId));
-      if (code?.plan !== 'pro') throw new MembershipRejected('code_missing');
+      if (!code || !['pro', 'pro_plus'].includes(code.plan))
+        throw new MembershipRejected('code_missing');
       assertCodeRow(code);
       if (code.redeemedAt) throw new MembershipRejected('already_redeemed');
       if (code.disabledAt) {
@@ -388,7 +393,8 @@ export async function redeemMembershipCode(
         .select()
         .from(redemptionCode)
         .where(eq(redemptionCode.codeHash, hash));
-      if (code?.plan !== 'pro') throw new MembershipRejected('unavailable');
+      if (!code || !['pro', 'pro_plus'].includes(code.plan))
+        throw new MembershipRejected('unavailable');
       assertCodeRow(code);
       if (code.codeHash !== hash || code.codeSuffix !== parsed.data.slice(-4))
         throw new Error('兑换码查找与秘密指纹不符。');

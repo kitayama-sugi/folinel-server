@@ -42,6 +42,10 @@ describe('SQLite 基础层（逐测试隔离文件）', () => {
     expect(tables.rows.map((x) => x.name)).toEqual([
       '__drizzle_migrations',
       'account',
+      'ai_ledger',
+      'ai_period',
+      'ai_request',
+      'ai_subscription',
       'audit_event',
       'blocked_email_domain',
       'device_code',

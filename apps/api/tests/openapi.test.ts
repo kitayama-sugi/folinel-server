@@ -18,6 +18,22 @@ interface DocumentOperation {
 }
 
 describe('在线 OpenAPI 文档开关', () => {
+  it('Turso 本人鉴权公开 Bearer、选库响应头和拒绝契约', async () => {
+    const response = await createApp(undefined, { docsEnabled: true }).handle(
+      new Request('http://localhost/docs/json'),
+    );
+    const spec = (await response.json()) as { paths: Record<string, unknown> };
+    expect(spec.paths['/api/v1/account/library/turso-access']).toMatchObject({
+      get: {
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: { headers: { 'X-Folinel-Sync-Owner': expect.any(Object) } },
+          401: expect.any(Object),
+          403: expect.any(Object),
+        },
+      },
+    });
+  });
   it('扫码登录公开五个项目入口、Bearer 和设备头契约，隐藏原生授权路由', async () => {
     const response = await createApp(undefined, { docsEnabled: true }).handle(
       new Request('http://localhost/docs/json'),
@@ -54,6 +70,29 @@ describe('在线 OpenAPI 文档开关', () => {
         path.startsWith('/api/auth/device'),
       ),
     ).toBe(false);
+  });
+
+  it('AI额度只开放本人查询、明确503且不暴露内部扣费入口', async () => {
+    const response = await createApp(undefined, { docsEnabled: true }).handle(
+      new Request('http://localhost/docs/json'),
+    );
+    const spec = (await response.json()) as {
+      paths: Record<string, Record<string, unknown>>;
+    };
+    const path = spec.paths['/api/v1/account/ai-points'];
+    expect(Object.keys(path ?? {})).toEqual(['get']);
+    expect(path?.get).toMatchObject({
+      security: [{ bearerAuth: [] }],
+      responses: {
+        200: expect.any(Object),
+        401: expect.any(Object),
+        403: expect.any(Object),
+        503: expect.any(Object),
+      },
+    });
+    expect(
+      Object.keys(spec.paths).filter((name) => name.includes('/ai-points')),
+    ).toEqual(['/api/v1/account/ai-points']);
   });
 
   it('公开契约不包含服务器备份接口', async () => {
@@ -1304,7 +1343,7 @@ describe('会员与兑换码 OpenAPI 契约', () => {
         expect(operation?.responses).toHaveProperty(code ?? '');
     },
   );
-  it('会员只公开Pro状态以区分Free与Pro，不在原生 User 或十一字段用户详情添加会员字段', async () => {
+  it('会员公开Pro／Pro+状态以区分Free与有效方案，不在原生 User 或十一字段用户详情添加会员字段', async () => {
     const spec = await document();
     for (const path of [
       '/api/v1/account/memberships',
@@ -1319,11 +1358,11 @@ describe('会员与兑换码 OpenAPI 契约', () => {
       ]);
       expect(fields?.memberships).toMatchObject({
         type: 'array',
-        minItems: 1,
-        maxItems: 1,
+        minItems: 2,
+        maxItems: 2,
         items: {
           properties: {
-            plan: { const: 'pro' },
+            plan: { enum: ['pro', 'pro_plus'] },
             active: { type: 'boolean' },
           },
         },
@@ -1341,7 +1380,7 @@ describe('会员与兑换码 OpenAPI 契约', () => {
       Object.keys(spec.paths['/api/admin/v1/users/{userId}/memberships'] ?? {}),
     ).toEqual(['get']);
   });
-  it('创建契约只接受Pro天数，完整码只在创建响应出现', async () => {
+  it('创建契约接受Pro／Pro+天数，完整码只在创建响应出现', async () => {
     const spec = await document();
     const operation = spec.paths['/api/admin/v1/redemption-codes']?.post;
     expect(operation?.requestBody).toMatchObject({
@@ -1351,7 +1390,7 @@ describe('会员与兑换码 OpenAPI 契约', () => {
             additionalProperties: false,
             required: ['plan', 'durationDays'],
             properties: {
-              plan: { const: 'pro' },
+              plan: { enum: ['pro', 'pro_plus'] },
               durationDays: { type: 'integer', minimum: 1, maximum: 3650 },
               count: { minimum: 1, maximum: 100, default: 1 },
             },

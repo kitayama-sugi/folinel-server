@@ -1,5 +1,7 @@
+import { withHeaders } from '@elysia/openapi';
 import { Elysia, t } from 'elysia';
 import { errorResponseModel } from '../../libs/error-model';
+import { withOwner } from './access';
 import * as m from './model';
 import {
   entryNotes,
@@ -49,6 +51,36 @@ export const libraryRoutes = new Elysia({
   .onBeforeHandle(({ set }) => {
     set.headers['cache-control'] = 'no-store';
   })
+  .get(
+    '/turso-access',
+    {
+      response: {
+        200: withHeaders(
+          t.Object({ data: t.Object({ ownerId: t.String() }) }),
+          {
+            'X-Folinel-Sync-Owner': t.String({
+              description: '当前会话所属的账号 ID，供同步代理匹配独立内容库。',
+            }),
+          },
+        ),
+        401: errors[401],
+        403: errors[403],
+        500: errors[500],
+      },
+      detail: detail(
+        'authorizeTursoSync',
+        '复核本人会话与设备，向同步代理标识内容库所属账号',
+      ),
+    },
+    async ({ request, set }) => {
+      const ownerId = await withOwner(
+        auth(request),
+        async (_tx, owner) => owner,
+      );
+      set.headers['X-Folinel-Sync-Owner'] = ownerId;
+      return { data: { ownerId } };
+    },
+  )
   .get(
     '/snapshot',
     {

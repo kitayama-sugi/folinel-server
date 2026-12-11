@@ -39,7 +39,7 @@ export function CodesPage() {
     <>
       <PageHeading
         title="兑换码"
-        description="生成 Pro 兑换码，查看兑换状态与使用记录。"
+        description="生成 Pro／Pro+ 兑换码，查看兑换状态与使用记录。"
         action={
           <Button onClick={() => setCreating(true)}>
             <Plus size={16} />
@@ -64,6 +64,13 @@ export function CodesPage() {
             setOffset(0)
           }}
         >
+          <Field label="会员方案">
+            <select name="plan">
+              <option value="">全部方案</option>
+              <option value="pro">Pro</option>
+              <option value="pro_plus">Pro+</option>
+            </select>
+          </Field>
           <Field label="兑换状态">
             <select name="status">
               <option value="">全部状态</option>
@@ -191,7 +198,7 @@ function CreateCodes({
       const result = await api<CreatedCodes>("/redemption-codes", {
         method: "POST",
         body: {
-          plan: "pro",
+          plan: String(fields.get("plan")),
           count: Number(fields.get("count")),
           durationDays: Number(fields.get("durationDays")),
           ...(expiry ? { expiresAt: new Date(expiry).toISOString() } : {}),
@@ -213,7 +220,7 @@ function CreateCodes({
       description={
         created
           ? "原文仅此一次展示，请保存后再关闭此窗口。"
-          : "Pro 按固定 24 小时天数续期，有效期内不限登录设备。"
+          : "Pro／Pro+ 按固定 24 小时天数续期。Pro+ 按开通日刷新月度 AI 点数，提前续费不额外发点。"
       }
       onClose={onClose}
       busy={busy || !!created}
@@ -259,6 +266,12 @@ function CreateCodes({
         <form onSubmit={submit}>
           <fieldset disabled={busy}>
             <div className="form-grid">
+              <Field label="会员方案">
+                <select name="plan" defaultValue="pro">
+                  <option value="pro">Pro</option>
+                  <option value="pro_plus">Pro+</option>
+                </select>
+              </Field>
               <Field label="数量">
                 <input
                   name="count"

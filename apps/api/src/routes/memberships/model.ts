@@ -3,7 +3,7 @@ import { t } from 'elysia';
 import { errorResponseModel } from '../../libs/error-model';
 import type { MembershipResult } from './access';
 
-export const membershipPlanModel = t.Literal('pro');
+export const membershipPlanModel = t.UnionEnum(['pro', 'pro_plus']);
 export const nullableDateModel = t.Nullable(t.String({ format: 'date-time' }));
 export const membershipProfileModel = t.Object({
   userId: t.String(),
@@ -13,7 +13,7 @@ export const membershipProfileModel = t.Object({
       active: t.Boolean(),
       expiresAt: nullableDateModel,
     }),
-    { minItems: 1, maxItems: 1 },
+    { minItems: 2, maxItems: 2 },
   ),
 });
 

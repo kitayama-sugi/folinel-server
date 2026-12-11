@@ -17,8 +17,8 @@ const id = '11111111-1111-4111-8111-111111111111';
 const secret = 'MEM-01234567-89ABCDEF-01234567-89ABCDEF';
 const profile = {
   userId: 'target',
-  memberships: ['pro'].map((plan) => ({
-    plan: plan as 'pro',
+  memberships: ['pro', 'pro_plus'].map((plan) => ({
+    plan: plan as 'pro' | 'pro_plus',
     active: false,
     expiresAt: null,
   })),

@@ -31,15 +31,16 @@ export function validMembershipDate(date: Date) {
     date.getUTCFullYear() <= 9999
   );
 }
-export function assertCodeRow(
-  code: CodeRow,
-): asserts code is CodeRow & { plan: 'pro'; durationDays: number } {
+export function assertCodeRow(code: CodeRow): asserts code is CodeRow & {
+  plan: 'pro' | 'pro_plus';
+  durationDays: number;
+} {
   if (
     !/^[a-f0-9]{64}$/.test(code.codeHash) ||
     !/^[A-F0-9]{4}$/.test(code.codeSuffix) ||
     !validMembershipDate(code.createdAt) ||
     (code.expiresAt && !validMembershipDate(code.expiresAt)) ||
-    code.plan !== 'pro' ||
+    !['pro', 'pro_plus'].includes(code.plan) ||
     !Number.isInteger(code.durationDays) ||
     (code.durationDays ?? 0) < 1 ||
     (code.durationDays ?? 0) > 3650 ||

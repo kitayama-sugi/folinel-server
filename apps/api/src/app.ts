@@ -4,6 +4,7 @@ import { publicErrorResponse } from './plugins/error-response';
 import { createOpenApiPlugin, readDocsEnabled } from './plugins/openapi';
 import { accountRoutes } from './routes/account';
 import { adminRoutes } from './routes/admin';
+import { aiPointsRoutes } from './routes/ai-points';
 import { passwordResetRoutes } from './routes/auth-password-reset';
 import { registrationRoutes } from './routes/auth-registration';
 import { qrLoginRoutes } from './routes/qr-login';
@@ -40,6 +41,7 @@ export function createApp(authHandler?: AuthHandler, options: AppOptions = {}) {
     .use(qrLoginRoutes)
     .use(streamRoutes)
     .use(accountRoutes)
+    .use(aiPointsRoutes)
     .use(adminRoutes)
     .use(systemRoutes)
     .use(

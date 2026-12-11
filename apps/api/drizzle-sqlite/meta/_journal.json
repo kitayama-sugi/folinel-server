@@ -64,6 +64,13 @@
       "when": 1796717029229,
       "tag": "0008_nifty_stardust",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796798346981,
+      "tag": "0009_broad_night_thrasher",
+      "breakpoints": true
     }
   ]
 }

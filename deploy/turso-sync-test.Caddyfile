@@ -1,0 +1,47 @@
+{
+	admin off
+	auto_https off
+}
+
+# 两个库都只监听回环。数据服务只收到同步协议，不收到登录或设备凭据。
+(turso_test_headers) {
+	header_up -Authorization
+	header_up -Proxy-Authorization
+	header_up -Cookie
+	header_up -X-Device-Token
+	header_up -X-Folinel-Sync-Owner
+}
+
+http://127.0.0.1:{$TURSO_TEST_GATEWAY_PORT} {
+	bind 127.0.0.1
+	@sync {
+		method POST
+		path /pull-updates /v2/pipeline
+	}
+	@first header X-Folinel-Sync-Owner {$TURSO_TEST_OWNER_A}
+	@second header X-Folinel-Sync-Owner {$TURSO_TEST_OWNER_B}
+	route {
+		header Cache-Control no-store
+		handle @sync {
+			route {
+				request_header -X-Folinel-Sync-Owner
+				forward_auth 127.0.0.1:{$TURSO_TEST_API_PORT} {
+					uri /api/v1/account/library/turso-access
+					copy_headers X-Folinel-Sync-Owner
+					header_up -Cookie
+					header_up -X-Device-Token
+				}
+				reverse_proxy @first 127.0.0.1:{$TURSO_TEST_PORT_A} {
+					import turso_test_headers
+				}
+				reverse_proxy @second 127.0.0.1:{$TURSO_TEST_PORT_B} {
+					import turso_test_headers
+				}
+				header Content-Type application/json
+				respond `{"error":{"code":"TURSO_DATABASE_NOT_ASSIGNED","message":"此账号尚未分配测试内容库。"}}` 403
+			}
+		}
+		header Content-Type application/json
+		respond `{"error":{"code":"NOT_FOUND","message":"接口不存在。"}}` 404
+	}
+}

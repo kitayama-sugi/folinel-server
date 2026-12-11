@@ -116,7 +116,11 @@ async function json(response: Response, status = 200) {
     token: string;
     user: { id: string; email: string };
     data: {
-      memberships: [{ plan: 'pro'; active: boolean; expiresAt: string | null }];
+      memberships: {
+        plan: 'pro' | 'pro_plus';
+        active: boolean;
+        expiresAt: string | null;
+      }[];
       total: number;
       codes: { id: string; code: string }[];
       devices: { id: string; isCurrent: boolean }[];
@@ -196,6 +200,69 @@ afterEach(async () => {
 });
 
 describe('SQLite 全量 HTTP：认证、账户与权限', () => {
+  const tursoAccess = '/api/v1/account/library/turso-access';
+  const ownerHeader = 'x-folinel-sync-owner';
+  it('Turso 选库只返回当前绑定 Bearer 的账号，忽略外部选库头和 Cookie', async () => {
+    const owner = await seed();
+    const other = await seed('admin');
+    for (const actor of [owner, other]) {
+      const response = await request(tursoAccess, actor, 'GET', undefined, {
+        [ownerHeader]: actor === owner ? other.id : owner.id,
+      });
+      expect(response.status).toBe(200);
+      expect(response.headers.get(ownerHeader)).toBe(actor.id);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      expect(await response.json()).toEqual({ data: { ownerId: actor.id } });
+    }
+    const signed = await login(other);
+    const cookie = signed.headers
+      .getSetCookie()
+      .map((value) => value.split(';')[0])
+      .join('; ');
+    const activeOther = {
+      ...other,
+      token: required(signed.headers.get('set-auth-token')),
+    };
+    expect(
+      (
+        await json(
+          await request('/api/auth/get-session', undefined, 'GET', undefined, {
+            cookie,
+          }),
+        )
+      ).user.id,
+    ).toBe(other.id);
+    const cookieOnly = await request(tursoAccess, undefined, 'GET', undefined, {
+      cookie,
+      [ownerHeader]: owner.id,
+    });
+    expect(cookieOnly.status).toBe(401);
+    expect(cookieOnly.headers.get(ownerHeader)).toBeNull();
+    await json(await request('/api/auth/sign-out', owner, 'POST', {}));
+    const revoked = await request(tursoAccess, owner);
+    expect(revoked.status).toBe(401);
+    expect(revoked.headers.get(ownerHeader)).toBeNull();
+    expect((await request(tursoAccess, activeOther)).status).toBe(200);
+  });
+  it('Turso 拒绝停用账号及未绑定会话，失败时不返回选库头', async () => {
+    const banned = await seed('user', { banned: true });
+    const unbound = await seed();
+    await store.transaction((tx) =>
+      tx
+        .update(tables.session)
+        .set({ deviceId: null })
+        .where(eq(tables.session.id, unbound.sessionId)),
+    );
+    for (const [actor, status] of [
+      [banned, 403],
+      [unbound, 401],
+    ] as const) {
+      const response = await request(tursoAccess, actor);
+      expect(response.status).toBe(status);
+      expect(response.headers.get(ownerHeader)).toBeNull();
+      expect(response.headers.get('cache-control')).toBe('no-store');
+    }
+  });
   it.each(['user', 'admin', 'super_admin'] as const)(
     '%s 密码登录、会话查询和退出使用真实库',
     async (role) => {
@@ -318,48 +385,52 @@ describe('SQLite 全量 HTTP：认证、账户与权限', () => {
       ).toHaveLength(2);
     },
   );
-  it('内容库独立复核到期设备，拒绝请求也提交清退和审计', async () => {
-    const actor = await seed('user', { plan: 'pro' });
-    let recent = actor;
-    for (let i = 0; i < 2; i++) {
-      const response = await login(actor, '');
-      await json(response);
-      recent = {
-        ...actor,
-        token: required(response.headers.get('set-auth-token')),
-      };
-    }
-    await store.transaction((tx) =>
-      tx
-        .update(tables.membership)
-        .set({ expiresAt: new Date(Date.now() - 1000) })
-        .where(eq(tables.membership.userId, actor.id)),
-    );
-    expect(
-      (await request('/api/v1/account/library/changes?afterVersion=0', actor))
-        .status,
-    ).toBe(401);
-    expect(
+  it.each(['/api/v1/account/library/changes?afterVersion=0', tursoAccess])(
+    '%s 独立复核到期设备，拒绝请求也提交清退和审计',
+    async (path) => {
+      const actor = await seed('user', { plan: 'pro' });
+      let recent = actor;
+      for (let i = 0; i < 2; i++) {
+        const response = await login(actor, '');
+        await json(response);
+        recent = {
+          ...actor,
+          token: required(response.headers.get('set-auth-token')),
+        };
+      }
       await store.transaction((tx) =>
         tx
-          .select()
-          .from(tables.session)
-          .where(eq(tables.session.id, actor.sessionId)),
-      ),
-    ).toEqual([]);
-    expect(
-      (
-        await store.transaction((tx) => tx.select().from(tables.auditEvent))
-      ).some((event) => event.eventType === 'session.device_policy_enforced'),
-    ).toBe(true);
-    expect(
-      (await request('/api/v1/account/library/changes?afterVersion=0', recent))
-        .status,
-    ).toBe(200);
-    expect(
-      (await request('/api/v1/account/library/folders', actor)).status,
-    ).toBe(401);
-  });
+          .update(tables.membership)
+          .set({ expiresAt: new Date(Date.now() - 1000) })
+          .where(eq(tables.membership.userId, actor.id)),
+      );
+      expect((await request(path, actor)).status).toBe(401);
+      expect(
+        await store.transaction((tx) =>
+          tx
+            .select()
+            .from(tables.session)
+            .where(eq(tables.session.id, actor.sessionId)),
+        ),
+      ).toEqual([]);
+      expect(
+        (
+          await store.transaction((tx) => tx.select().from(tables.auditEvent))
+        ).some((event) => event.eventType === 'session.device_policy_enforced'),
+      ).toBe(true);
+      expect(
+        (
+          await request(
+            '/api/v1/account/library/changes?afterVersion=0',
+            recent,
+          )
+        ).status,
+      ).toBe(200);
+      expect(
+        (await request('/api/v1/account/library/folders', actor)).status,
+      ).toBe(401);
+    },
+  );
   it('Max 保持两台，Pro 到期保留最近两台且续费不恢复已撤销会话', async () => {
     const max = await seed('user', { plan: 'max' });
     await json(await login(max, ''));
@@ -737,7 +808,7 @@ describe('SQLite 全量 HTTP：后台与会员', () => {
     const profile = (
       await json(await request('/api/v1/account/memberships', target))
     ).data;
-    expect(profile.memberships).toHaveLength(1);
+    expect(profile.memberships).toHaveLength(2);
     expect(profile).not.toHaveProperty('giftedPoints');
     const pro = await store.transaction((tx) =>
       tx
@@ -770,7 +841,10 @@ describe('SQLite 全量 HTTP：后台与会员', () => {
       ).data;
       expect(profile).toEqual({
         userId: target.id,
-        memberships: [{ plan: 'pro', active: false, expiresAt: null }],
+        memberships: [
+          { plan: 'pro', active: false, expiresAt: null },
+          { plan: 'pro_plus', active: false, expiresAt: null },
+        ],
       });
       await json(await login(target, ''));
       expect((await login(target, '')).status).toBe(409);
@@ -827,8 +901,9 @@ describe('SQLite 全量 HTTP：后台与会员', () => {
     const expired = (
       await json(await request('/api/v1/account/memberships', target))
     ).data;
-    expect(expired.memberships[0].active).toBe(false);
-    expect(expired.memberships[0].expiresAt).not.toBeNull();
+    const expiredPro = required(expired.memberships[0]);
+    expect(expiredPro.active).toBe(false);
+    expect(expiredPro.expiresAt).not.toBeNull();
     const generated = await code(root);
     const start = Date.now();
     const renewed = (
@@ -838,14 +913,15 @@ describe('SQLite 全量 HTTP：后台与会员', () => {
         }),
       )
     ).data;
-    expect(renewed.memberships).toHaveLength(1);
-    expect(renewed.memberships[0].active).toBe(true);
-    expect(
-      Date.parse(required(renewed.memberships[0].expiresAt)),
-    ).toBeGreaterThanOrEqual(start + 2 * 86400000);
-    expect(
-      Date.parse(required(renewed.memberships[0].expiresAt)),
-    ).toBeLessThanOrEqual(Date.now() + 2 * 86400000);
+    expect(renewed.memberships).toHaveLength(2);
+    const renewedPro = required(renewed.memberships[0]);
+    expect(renewedPro.active).toBe(true);
+    expect(Date.parse(required(renewedPro.expiresAt))).toBeGreaterThanOrEqual(
+      start + 2 * 86400000,
+    );
+    expect(Date.parse(required(renewedPro.expiresAt))).toBeLessThanOrEqual(
+      Date.now() + 2 * 86400000,
+    );
     expect(renewed).not.toHaveProperty('giftedPoints');
     const metadata = (
       await json(

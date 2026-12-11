@@ -25,7 +25,7 @@ export const accountMembershipRoutes = new Elysia({
       tags: ['会员'],
       security: [{ bearerAuth: [] }],
       description:
-        '有效、已验证且未停用的本人Bearer，只读查询Pro状态与到期时间，数组固定一项。没有有效Pro即为Free，最多两台设备；有效Pro不限。设备限制由登录／认证流程执行，不刷新会话。',
+        '有效、已验证且未停用的本人Bearer，只读查询Pro／Pro+各自状态与到期时间，数组固定两项。有效Pro+包含Pro权益；均无效即为Free，最多两台设备；有效Pro／Pro+不限。设备限制由登录／认证流程执行，不刷新会话。',
     },
   },
   async ({ request }) =>
@@ -59,7 +59,7 @@ export const adminMembershipRoutes = new Elysia({ name: 'admin-memberships' })
         tags: ['管理', '会员'],
         security: [{ bearerAuth: [] }],
         description:
-          '管理员仅普通目标，超管只读三角色。会员与角色独立，查询同一只读快照、无有效Pro即为Free；不修改会员或现有十一字段用户详情，不刷新会话。',
+          '管理员仅普通目标，超管只读三角色。会员与角色独立，查询同一只读快照、无有效Pro／Pro+即为Free；不修改会员或现有十一字段用户详情，不刷新会话。',
       },
     },
     async ({ params, adminUser, request }) =>

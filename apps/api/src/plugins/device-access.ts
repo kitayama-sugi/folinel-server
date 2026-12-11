@@ -18,6 +18,7 @@ export async function checkDeviceRequest(
   // 这些入口已在各自服务层执行同一设备策略；内容库与业务读写共用一个事务，
   // SSE 在返回首个信号前复核。避免每个请求在全局钩子里再执行一遍。
   if (
+    pathname === '/api/v1/account/ai-points' ||
     pathname === '/api/v1/account/library' ||
     pathname.startsWith('/api/v1/account/library/') ||
     pathname === '/api/v1/account/sync-notifications/stream'

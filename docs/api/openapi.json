@@ -5906,6 +5906,149 @@
         }
       }
     },
+    "/api/v1/account/library/turso-access": {
+      "get": {
+        "operationId": "authorizeTursoSync",
+        "summary": "复核本人会话与设备，向同步代理标识内容库所属账号",
+        "tags": [
+          "内容库"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "headers": {
+              "X-Folinel-Sync-Owner": {
+                "schema": {
+                  "description": "当前会话所属的账号 ID，供同步代理匹配独立内容库。",
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "ownerId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "ownerId"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "UNAUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "FORBIDDEN"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Response for status 500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "INTERNAL_SERVER_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/account/library/snapshot": {
       "get": {
         "operationId": "getLibrarySnapshot",
@@ -15087,7 +15230,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "有效、已验证且未停用的本人Bearer，只读查询Pro状态与到期时间，数组固定一项。没有有效Pro即为Free，最多两台设备；有效Pro不限。设备限制由登录／认证流程执行，不刷新会话。",
+        "description": "有效、已验证且未停用的本人Bearer，只读查询Pro／Pro+各自状态与到期时间，数组固定两项。有效Pro+包含Pro权益；均无效即为Free，最多两台设备；有效Pro／Pro+不限。设备限制由登录／认证流程执行，不刷新会话。",
         "responses": {
           "200": {
             "description": "Response for status 200",
@@ -15103,15 +15246,19 @@
                           "type": "string"
                         },
                         "memberships": {
-                          "minItems": 1,
-                          "maxItems": 1,
+                          "minItems": 2,
+                          "maxItems": 2,
                           "type": "array",
                           "items": {
                             "type": "object",
                             "properties": {
                               "plan": {
+                                "enum": [
+                                  "pro",
+                                  "pro_plus"
+                                ],
                                 "type": "string",
-                                "const": "pro"
+                                "~elyTyp": 9
                               },
                               "active": {
                                 "type": "boolean"
@@ -15299,7 +15446,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "三角色仅给登录本人核销，不信客户端用户ID／方案／额度。仅接受Pro码，按max(当前时间,原到期时间)叠加固定24小时天数。同码本人重试幂等并返回当前会员信息，他人已用／未知／停用／过期统一409。核销、会员、成功审计同事务，失败回滚；每用户每进程60秒最多10次格式有效且符合资格尝试，429带Retry-After。无密码／近期登录要求，不修改角色或会话，设备额度由登录／认证流程执行。",
+        "description": "三角色仅给登录本人核销，不信客户端用户ID／方案／额度。接受Pro／Pro+码，按max(当前时间,原到期时间)叠加固定24小时天数。同码本人重试幂等并返回当前会员信息，他人已用／未知／停用／过期统一409。核销、会员、成功审计同事务，失败回滚；每用户每进程60秒最多10次格式有效且符合资格尝试，429带Retry-After。无密码／近期登录要求，不修改角色或会话，设备额度由登录／认证流程执行。",
         "requestBody": {
           "required": true,
           "content": {
@@ -15371,15 +15518,19 @@
                           "type": "string"
                         },
                         "memberships": {
-                          "minItems": 1,
-                          "maxItems": 1,
+                          "minItems": 2,
+                          "maxItems": 2,
                           "type": "array",
                           "items": {
                             "type": "object",
                             "properties": {
                               "plan": {
+                                "enum": [
+                                  "pro",
+                                  "pro_plus"
+                                ],
                                 "type": "string",
-                                "const": "pro"
+                                "~elyTyp": 9
                               },
                               "active": {
                                 "type": "boolean"
@@ -16910,6 +17061,308 @@
                         "code": {
                           "type": "string",
                           "const": "INTERNAL_SERVER_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/ai-points": {
+      "get": {
+        "operationId": "getOwnAiPoints",
+        "summary": "GET /api/v1/account/ai-points",
+        "tags": [
+          "会员"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "查询本人官方AI资格与当前月度点数；有效Pro+按开通日上海日历月懒创建额度，不结转。内部1000单位等于1点。未配置额度及输入／输出单价返回503；Free／Pro不发点。此接口不调用AI、不接受充值或扣费参数。",
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "eligible": {
+                          "type": "boolean"
+                        },
+                        "membershipExpiresAt": {
+                          "nullable": true,
+                          "~elyTyp": 7,
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "unitScale": {
+                          "type": "number",
+                          "const": 1000
+                        },
+                        "pricing": {
+                          "type": "object",
+                          "properties": {
+                            "version": {
+                              "type": "string"
+                            },
+                            "inputUnitsPerCharacter": {
+                              "minimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "outputUnitsPerCharacter": {
+                              "minimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "version",
+                            "inputUnitsPerCharacter",
+                            "outputUnitsPerCharacter"
+                          ]
+                        },
+                        "period": {
+                          "nullable": true,
+                          "~elyTyp": 7,
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "startsAt": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "endsAt": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "grantedUnits": {
+                              "minimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "reservedUnits": {
+                              "minimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "spentUnits": {
+                              "minimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            },
+                            "availableUnits": {
+                              "minimum": 0,
+                              "maximum": 9007199254740991,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "startsAt",
+                            "endsAt",
+                            "grantedUnits",
+                            "reservedUnits",
+                            "spentUnits",
+                            "availableUnits"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "eligible",
+                        "membershipExpiresAt",
+                        "unitScale",
+                        "pricing",
+                        "period"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Response for status 401",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "UNAUTHORIZED"
+                          ],
+                          "type": "string",
+                          "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "FORBIDDEN",
+                            "EMAIL_NOT_VERIFIED"
+                          ],
+                          "type": "string",
+                          "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Response for status 422",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "INVALID_REQUEST"
+                          ],
+                          "type": "string",
+                          "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Response for status 500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "INTERNAL_SERVER_ERROR"
+                          ],
+                          "type": "string",
+                          "~elyTyp": 9
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Response for status 503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "AI_NOT_CONFIGURED"
                         },
                         "message": {
                           "type": "string"
@@ -18944,7 +19397,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "管理员仅普通目标，超管只读三角色。会员与角色独立，查询同一只读快照、无有效Pro即为Free；不修改会员或现有十一字段用户详情，不刷新会话。",
+        "description": "管理员仅普通目标，超管只读三角色。会员与角色独立，查询同一只读快照、无有效Pro／Pro+即为Free；不修改会员或现有十一字段用户详情，不刷新会话。",
         "parameters": [
           {
             "name": "userId",
@@ -18973,15 +19426,19 @@
                           "type": "string"
                         },
                         "memberships": {
-                          "minItems": 1,
-                          "maxItems": 1,
+                          "minItems": 2,
+                          "maxItems": 2,
                           "type": "array",
                           "items": {
                             "type": "object",
                             "properties": {
                               "plan": {
+                                "enum": [
+                                  "pro",
+                                  "pro_plus"
+                                ],
                                 "type": "string",
-                                "const": "pro"
+                                "~elyTyp": 9
                               },
                               "active": {
                                 "type": "boolean"
@@ -19204,7 +19661,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "仅超管批量生成1–100张随机单次码。仅Pro，输入1–3650天；码期限可选且需晚于当前时间。整批码与创建审计同事务，原文只在成功提交后返回，数据库仅存哈希及末四位。每超管每进程60秒最多3次有效且符合资格尝试；响应丢失不能重查原文，不开放自定义码或支付。",
+        "description": "仅超管批量生成1–100张随机单次码。Pro／Pro+，输入1–3650天；码期限可选且需晚于当前时间。整批码与创建审计同事务，原文只在成功提交后返回，数据库仅存哈希及末四位。每超管每进程60秒最多3次有效且符合资格尝试；响应丢失不能重查原文，不开放自定义码或支付。",
         "requestBody": {
           "required": true,
           "content": {
@@ -19229,8 +19686,12 @@
                     "format": "date-time"
                   },
                   "plan": {
+                    "enum": [
+                      "pro",
+                      "pro_plus"
+                    ],
                     "type": "string",
-                    "const": "pro"
+                    "~elyTyp": 9
                   },
                   "durationDays": {
                     "minimum": 1,
@@ -19265,8 +19726,12 @@
                     "format": "date-time"
                   },
                   "plan": {
+                    "enum": [
+                      "pro",
+                      "pro_plus"
+                    ],
                     "type": "string",
-                    "const": "pro"
+                    "~elyTyp": 9
                   },
                   "durationDays": {
                     "minimum": 1,
@@ -19301,8 +19766,12 @@
                     "format": "date-time"
                   },
                   "plan": {
+                    "enum": [
+                      "pro",
+                      "pro_plus"
+                    ],
                     "type": "string",
-                    "const": "pro"
+                    "~elyTyp": 9
                   },
                   "durationDays": {
                     "minimum": 1,
@@ -19626,8 +20095,12 @@
             "in": "query",
             "required": false,
             "schema": {
+              "enum": [
+                "pro",
+                "pro_plus"
+              ],
               "type": "string",
-              "const": "pro"
+              "~elyTyp": 9
             }
           },
           {
@@ -19684,8 +20157,12 @@
                                 "type": "string"
                               },
                               "plan": {
+                                "enum": [
+                                  "pro",
+                                  "pro_plus"
+                                ],
                                 "type": "string",
-                                "const": "pro"
+                                "~elyTyp": 9
                               },
                               "durationDays": {
                                 "minimum": 1,
@@ -19988,8 +20465,12 @@
                           "type": "string"
                         },
                         "plan": {
+                          "enum": [
+                            "pro",
+                            "pro_plus"
+                          ],
                           "type": "string",
-                          "const": "pro"
+                          "~elyTyp": 9
                         },
                         "durationDays": {
                           "minimum": 1,
