@@ -1,0 +1,45 @@
+# API 与两个同源代理共享压缩规则；SSE 直接转发。
+(folinel_api) {
+	@apiJson {
+		path /api/*
+		not path /api/v1/account/sync-notifications/stream
+	}
+	encode @apiJson gzip {
+		minimum_length 512
+		match {
+			header Content-Type application/json*
+		}
+	}
+	reverse_proxy 127.0.0.1:8787
+}
+
+api.whispera.ink {
+	import folinel_api
+}
+
+admin.whispera.ink {
+	@backend path /api /api/*
+	handle @backend {
+		import folinel_api
+	}
+	handle {
+		root * /opt/folinel/current/apps/admin/dist
+		file_server
+	}
+}
+
+whispera.ink {
+	# 旧客户端仍可使用根域名的 API；其余路径由官网独立发布。
+	@legacyApi path /api /api/* /health
+	handle @legacyApi {
+		import folinel_api
+	}
+	handle {
+		root * /srv/folinel/site
+		file_server
+	}
+}
+
+www.whispera.ink {
+	redir https://whispera.ink{uri} permanent
+}

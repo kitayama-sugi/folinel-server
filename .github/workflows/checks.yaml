@@ -46,10 +46,53 @@ jobs:
           before=$(sudo sha256sum /etc/folinel/api.env)
           deploy config
           test "$before" = "$(sudo sha256sum /etc/folinel/api.env)"
+          sudo sed -i \
+            -e 's|^BETTER_AUTH_URL=.*|BETTER_AUTH_URL=https://api.folinel.test|' \
+            -e 's|^BETTER_AUTH_TRUSTED_ORIGINS=.*|BETTER_AUTH_TRUSTED_ORIGINS=https://admin.folinel.test|' /etc/folinel/api.env
           if deploy existing; then exit 1; fi
           deploy new
           systemctl is-enabled --quiet folinel.service
           test "$(ps -o user= -p "$(systemctl show -p MainPID --value folinel.service)" | xargs)" = folinel
+          sudo -u nobody test -r /opt/folinel/current/apps/admin/dist/index.html
           if deploy new; then exit 1; fi
           deploy existing
           curl -fsS http://127.0.0.1:8787/health
+      - name: 通过本地 Caddy 验证官网、跳转、管理后台与 API
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y caddy
+          sudo install -d /srv/folinel/site
+          echo 'Folinel CI website' | sudo tee /srv/folinel/site/index.html >/dev/null
+          export XDG_DATA_HOME="$RUNNER_TEMP/caddy-data" XDG_CONFIG_HOME="$RUNNER_TEMP/caddy-config"
+          config="$RUNNER_TEMP/Caddyfile"
+          cat > "$config" <<'EOF'
+          {
+            admin off
+            local_certs
+            skip_install_trust
+            auto_https disable_redirects
+            https_port 19443
+          }
+          EOF
+          sed 's/whispera\.ink/folinel.test/g' deploy/Caddyfile >> "$config"
+          caddy start --config "$config" --pidfile "$RUNNER_TEMP/caddy.pid"
+          trap 'kill "$(cat "$RUNNER_TEMP/caddy.pid")"' EXIT
+          visit() {
+            curl -sS --noproxy '*' --connect-to '::127.0.0.1:19443' \
+              --cacert "$XDG_DATA_HOME/caddy/pki/authorities/local/root.crt" "$@"
+          }
+          test "$(visit -f --retry 5 --retry-all-errors https://folinel.test/)" = 'Folinel CI website'
+          test "$(visit -o /dev/null -w '%{http_code} %{redirect_url}' 'https://www.folinel.test/read?q=1')" = '301 https://folinel.test/read?q=1'
+          visit -f https://admin.folinel.test/ | cmp - /opt/folinel/current/apps/admin/dist/index.html
+          visit -f https://api.folinel.test/health | grep -q '"status":"ok"'
+          visit -f https://folinel.test/health | grep -q '"status":"ok"'
+          test "$(visit -o /dev/null -w '%{http_code}' https://admin.folinel.test/api/admin/v1/me)" = 401
+          login_status() {
+            visit -o /dev/null -w '%{http_code}' -H "Origin: $1" \
+              --json '{"email":"missing@example.test","password":"ci-test-only"}' \
+              https://admin.folinel.test/api/auth/sign-in/email
+          }
+          test "$(login_status https://admin.folinel.test)" = 401
+          test "$(login_status https://folinel.test)" = 403

@@ -64,8 +64,19 @@ if [[ ! -d $release ]]; then
   printf 'folinel-release-v1\n' > "$stage/.folinel-managed-release"
   chmod 0755 "$stage"
   (cd "$stage" && ./bun install --frozen-lockfile --production --filter @folinel/api)
+  # 使用同一提交和锁文件构建后台；运行目录只接收 dist，不保留 Vite 的开发依赖。
+  admin_build=$stage/.admin-build
+  mkdir "$admin_build"
+  git -C "$repo" archive "$revision" apps/admin apps/api/package.json package.json bun.lock | tar -x -C "$admin_build"
+  (cd "$admin_build" && NODE_ENV=development "$bun" install --frozen-lockfile --filter @folinel/admin)
+  (cd "$admin_build/apps/admin" && NODE_ENV=production "$bun" --bun run build)
+  [[ -s $admin_build/apps/admin/dist/index.html ]] || fail '管理后台构建未生成入口，未发布。'
+  mv -T -- "$admin_build/apps/admin/dist" "$stage/apps/admin/dist"
+  rm -rf -- "$admin_build"
   mv -T -- "$stage" "$release"
   trap - EXIT
+elif [[ ! -s $release/apps/admin/dist/index.html ]]; then
+  fail '发布目录缺少管理后台入口，未切换服务。'
 fi
 cd "$release/apps/api"
 run_api() { runuser -u folinel -- env -i HOME="$data" PATH=/usr/bin:/bin NODE_ENV=production "$release/bun" --env-file="$config" "$@"; }
