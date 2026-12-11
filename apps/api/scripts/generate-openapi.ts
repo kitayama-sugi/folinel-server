@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { URL } from 'node:url';
 
 // OpenAPI 生成只构造路由；使用占位配置，绝不连接数据库或 SMTP。
@@ -20,6 +20,11 @@ if (!response.ok) {
 }
 
 const document = await response.json();
-const output = new URL('../../../docs/api/openapi.json', import.meta.url);
-await writeFile(output, `${JSON.stringify(document, null, 2)}\n`, 'utf8');
-console.info('已更新 docs/api/openapi.json。');
+const outputDirectory = new URL('../dist/', import.meta.url);
+await mkdir(outputDirectory, { recursive: true });
+await writeFile(
+  new URL('openapi.json', outputDirectory),
+  `${JSON.stringify(document, null, 2)}\n`,
+  'utf8',
+);
+console.info('已生成 apps/api/dist/openapi.json。');

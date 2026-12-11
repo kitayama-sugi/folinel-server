@@ -1,3 +1,0 @@
-CREATE INDEX "audit_event_created_id_idx" ON "audit_event" USING btree ("created_at" DESC NULLS LAST,"id" DESC NULLS LAST);--> statement-breakpoint
-CREATE INDEX "audit_event_actor_created_id_idx" ON "audit_event" USING btree ("actor_user_id","created_at" DESC NULLS LAST,"id" DESC NULLS LAST);--> statement-breakpoint
-CREATE INDEX "audit_event_type_created_id_idx" ON "audit_event" USING btree ("event_type","created_at" DESC NULLS LAST,"id" DESC NULLS LAST);
