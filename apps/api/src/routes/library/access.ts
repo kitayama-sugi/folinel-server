@@ -3,13 +3,9 @@ import {
   AccessRejected,
   requireTransactionAccountSession,
 } from '../../auth/management-policy';
-import type { SqliteTransaction } from '../../db/sqlite/client';
 import { db } from '../../db/sqlite/runtime';
 import { LibraryError } from './errors';
-export async function withOwner<T>(
-  authorization: string,
-  work: (tx: SqliteTransaction, owner: string) => Promise<T>,
-) {
+export async function syncOwner(authorization: string) {
   if (!/^Bearer \S+$/i.test(authorization))
     throw new LibraryError('UNAUTHORIZED');
   try {
@@ -20,13 +16,12 @@ export async function withOwner<T>(
       // 被清退的会话返回事务结果，先提交撤销与审计，再在事务外拒绝请求。
       if (policy.removed.has(current.session.id))
         return { authorized: false } as const;
-      const result = await work(tx, current.user.id);
       if (current.session.expiresAt.getTime() <= Date.now())
         throw new AccessRejected('unauthorized');
-      return { authorized: true, result } as const;
+      return { authorized: true, owner: current.user.id } as const;
     });
     if (!checked.authorized) throw new AccessRejected('unauthorized');
-    return checked.result;
+    return checked.owner;
   } catch (error) {
     if (error instanceof AccessRejected)
       throw new LibraryError(

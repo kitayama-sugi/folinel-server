@@ -13,8 +13,13 @@
 	reverse_proxy 127.0.0.1:8787
 }
 
+import folinel-turso.caddy
+
 api.whispera.ink {
-	import folinel_api
+	import folinel_turso 127.0.0.1:8787 127.0.0.1:8790
+	handle {
+		import folinel_api
+	}
 }
 
 admin.whispera.ink {

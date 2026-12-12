@@ -89,7 +89,7 @@ export function createSyncNotificationStreamRoutes(
           operationId: 'streamOwnSyncNotifications',
           summary: 'GET /api/v1/account/sync-notifications/stream',
           description:
-            '原有效绑定 Bearer 的本人 SSE；query afterVersion 优先于可选 Last-Event-ID，规范十进制字符串，合法超前 409。连接／重连总发最新状态，不保存完成／已读位置；原角色／设备规则及会话持续检查，客户端根据已应用版本补拉变更。每设备 6／账号 30 次开流尝试每 60 秒；活动设备 2／账号 16／app 256 条，失败也可计入，超限不挤掉旧流或撤销设备。5 秒心跳、10 秒资格／最新状态补查；背压无下游需求 30 秒或单次连接 30 分钟结束，可重连。只发可合并版本，不传正文／云凭据、不开放后台。客户端需完成实际拉取后才保存通知位置，不能自动确认 Event ID。',
+            '原有效绑定 Bearer 的本人 SSE；query afterVersion 优先于可选 Last-Event-ID，规范十进制字符串，合法超前 409。连接／重连总发最新状态，不保存完成／已读位置，持续复核设备会话。客户端收到通知后从 Turso 拉取；事件 ID 只标识通知。每设备 6／账号 30 次开流尝试每 60 秒；活动设备 2／账号 16／app 256 条，失败也可计入。5 秒心跳、10 秒资格／最新状态补查；背压无下游需求 30 秒或单次连接 30 分钟结束，可重连。只发可合并版本，不传正文或凭据。',
           tags: ['账户'],
           security: [{ bearerAuth: [] }],
         },
@@ -121,8 +121,7 @@ export function createSyncNotificationStreamRoutes(
             return status(409, {
               error: {
                 code: 'SYNC_NOTIFICATION_VERSION_AHEAD',
-                message:
-                  '通知位置超前，请重新读取内容库快照并恢复本地同步位置。',
+                message: '通知版本超前，请从 0 重新查询最新通知。',
               },
             });
           case 'limited':

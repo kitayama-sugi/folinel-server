@@ -71,6 +71,13 @@
       "when": 1796798346981,
       "tag": "0009_broad_night_thrasher",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1796995277595,
+      "tag": "0010_drop_legacy_library",
+      "breakpoints": true
     }
   ]
 }

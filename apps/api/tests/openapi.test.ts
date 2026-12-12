@@ -23,6 +23,11 @@ describe('在线 OpenAPI 文档开关', () => {
       new Request('http://localhost/docs/json'),
     );
     const spec = (await response.json()) as { paths: Record<string, unknown> };
+    expect(
+      Object.keys(spec.paths).filter((path) =>
+        path.startsWith('/api/v1/account/library'),
+      ),
+    ).toEqual(['/api/v1/account/library/turso-access']);
     expect(spec.paths['/api/v1/account/library/turso-access']).toMatchObject({
       get: {
         security: [{ bearerAuth: [] }],

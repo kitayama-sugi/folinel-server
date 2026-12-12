@@ -1,0 +1,22 @@
+[Unit]
+Description=Folinel Turso content libraries
+After=network.target
+
+[Service]
+Type=exec
+User=folinel-turso
+Group=folinel-turso
+WorkingDirectory=/var/lib/folinel-turso/content
+ExecStart=/usr/local/bin/tursodb --sync-dir /var/lib/folinel-turso/content --sync-server 127.0.0.1:8790
+Environment=RUST_LOG=off
+Restart=on-failure
+RestartSec=3s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/folinel-turso/content
+
+[Install]
+WantedBy=multi-user.target

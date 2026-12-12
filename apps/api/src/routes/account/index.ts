@@ -4,7 +4,6 @@ import { confirmEmailChange } from '../../auth/email-change-confirm';
 import { requestEmailChange } from '../../auth/email-change-request';
 import { errorResponseModel } from '../../libs/error-model';
 import { libraryRoutes } from '../library';
-import { libraryFolderRoutes } from '../library-folders';
 import { accountMembershipRoutes } from '../memberships';
 import { accountRedemptionRoutes } from '../redemption-codes';
 import { accountSyncNotificationRoutes } from '../sync-notifications';
@@ -13,7 +12,6 @@ import { passwordRoutes } from './password';
 import { accountSessionRoutes } from './sessions';
 
 export const accountRoutes = new Elysia({ prefix: '/api/v1/account' })
-  .use(libraryFolderRoutes)
   .use(libraryRoutes)
   .use(passwordRoutes)
   .use(accountSessionRoutes)

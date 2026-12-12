@@ -54,7 +54,7 @@ export const accountSyncNotificationRoutes = new Elysia({
         operationId: 'publishOwnSyncNotification',
         summary: 'POST /api/v1/account/sync-notifications',
         description:
-          '三角色仅用本人有效、已绑定 Bearer，无正文发布一次版本信号。写入内容库时服务器已自动发布。每账号只保存一行最新通知版本，首次 1，同账号并发串行递增；重试可产生新版本，客户端按持久版本补拉。账号锁后重新认证，写入核验和事务提交后才返回；不改变账号、会话、设备或会员。每进程每设备 60 秒最多 30 次、本账号最多 60 次，失败尝试也可消耗额度。提交后的变更通过 GET /api/v1/account/sync-notifications/stream 实时通知在线设备；资源变更通过内容库 changes 接口读取。',
+          '客户端向 Turso 推送成功后，使用本人有效、已绑定 Bearer 发起无正文 POST。每账号只保存最新通知版本，首次为 1，同账号并发串行递增；重试可产生新版本。提交后通过 SSE 唤醒其他设备从 Turso 拉取。通知版本不是 Turso 复制游标。三角色规则相同；每进程每设备 60 秒最多 30 次、本账号最多 60 次，失败尝试也可消耗额度。',
         tags: ['账户'],
         security: [{ bearerAuth: [] }],
       },
@@ -93,7 +93,7 @@ export const accountSyncNotificationRoutes = new Elysia({
         operationId: 'queryOwnSyncNotifications',
         summary: 'GET /api/v1/account/sync-notifications',
         description:
-          '有效、已绑定的本人 Bearer 只读比较最新通知版本；afterVersion 为规范 0–9223372036854775807 十进制字符串，省略按 0。小于最新值为 hasChanges=true，等于为 false，合法超前为 409，不创建初始行或保存已读位置。初始值为 0／null／false。客户端拉取内容库变更并写入本地后保存已应用版本。认证与数据共用只读快照，前置设备到期策略独立；每进程每设备 60 秒最多 120 次、本账号最多 600 次。在线变更可通过 GET /api/v1/account/sync-notifications/stream 接收；连接／重连总发最新状态，断线后也可使用本接口比较版本。',
+          '有效、已绑定的本人 Bearer 只读比较最新通知版本；afterVersion 为规范 0–9223372036854775807 十进制字符串，省略按 0。小于最新值为 hasChanges=true，等于为 false，合法超前为 409。初始值为 0／null／false；不创建初始行或保存已读位置。每进程每设备 60 秒最多 120 次、本账号最多 600 次。在线设备也可通过 SSE 接收最新通知。实际内容从 Turso 拉取。',
         tags: ['账户'],
         security: [{ bearerAuth: [] }],
       },
@@ -116,7 +116,7 @@ export const accountSyncNotificationRoutes = new Elysia({
           return status(409, {
             error: {
               code: 'SYNC_NOTIFICATION_VERSION_AHEAD',
-              message: '通知位置超前，请重新读取内容库快照并恢复本地同步位置。',
+              message: '通知版本超前，请从 0 重新查询最新通知。',
             },
           });
         case 'limited':

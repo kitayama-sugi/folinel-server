@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { syncDatabaseName } from '../../src/routes/library/database-name';
 
 // 此验收程序在独立网络命名空间运行，四个回环端口只供本次测试。
 const [tursodb, client] = process.argv.slice(2);
@@ -18,7 +19,6 @@ assert(
 const apiPort = 28161;
 const gatewayPort = 28162;
 const firstPort = 28163;
-const secondPort = 28164;
 const url = (port: number) => `http://127.0.0.1:${port}`;
 const directory = mkdtempSync(join(tmpdir(), 'folinel-turso-check-'));
 const databasePath = join(directory, 'accounts.sqlite');
@@ -119,24 +119,20 @@ try {
   const phone = await session(first);
   const desktop = await session(first);
   const other = await session(second);
-  const unassigned = await session(await account());
   assert.equal((await first.login()).status, 409);
 
-  const config = fileURLToPath(
-    new URL('../../../../deploy/turso-sync-test.Caddyfile', import.meta.url),
+  const snippet = fileURLToPath(
+    new URL('../../../../deploy/folinel-turso.caddy', import.meta.url),
+  );
+  const config = join(directory, 'Caddyfile');
+  writeFileSync(
+    config,
+    `{\n admin off\n auto_https off\n}\nimport "${snippet}"\n${url(gatewayPort)} {\n import folinel_turso 127.0.0.1:${apiPort} 127.0.0.1:${firstPort}\n handle {\n respond 404\n }\n}\n`,
   );
   await start(
     'caddy',
     ['run', '--config', config, '--adapter', 'caddyfile'],
     gatewayPort,
-    {
-      TURSO_TEST_GATEWAY_PORT: String(gatewayPort),
-      TURSO_TEST_API_PORT: String(apiPort),
-      TURSO_TEST_PORT_A: String(firstPort),
-      TURSO_TEST_PORT_B: String(secondPort),
-      TURSO_TEST_OWNER_A: first.id,
-      TURSO_TEST_OWNER_B: second.id,
-    },
   );
 
   const pipeline = (headers: Record<string, string>) =>
@@ -149,18 +145,9 @@ try {
     (await pipeline({ 'X-Folinel-Sync-Owner': first.id })).status,
     401,
   );
-  const notAssigned = await pipeline({
-    authorization: `Bearer ${unassigned}`,
-    'X-Folinel-Sync-Owner': first.id,
-  });
-  assert.equal(notAssigned.status, 403);
-  assert.equal(
-    ((await notAssigned.json()) as { error: { code: string } }).error.code,
-    'TURSO_DATABASE_NOT_ASSIGNED',
-  );
   assert.equal((await fetch(`${url(gatewayPort)}/health`)).status, 404);
   console.info(
-    '网关拒绝无会话（401）、未分库账号（403）及非同步路径（404）；Free 第三台登录被拒绝（409）。',
+    '网关拒绝无会话（401）及非同步路径（404）；Free 第三台登录被拒绝（409）。',
   );
 
   // 先用 HTTP 接收器核验凭据未到达数据服务；随后相同端口改由真正的 Turso 监听。
@@ -171,9 +158,11 @@ try {
       'cookie',
       'x-device-token',
       'x-folinel-sync-owner',
+      'x-folinel-sync-database',
     ];
     response.end(
-      privateHeaders.some((name) => name in request.headers)
+      request.url !== `/db/${syncDatabaseName(first.id)}/v2/pipeline` ||
+        privateHeaders.some((name) => name in request.headers)
         ? 'unexpected-header'
         : 'clean',
     );
@@ -187,6 +176,7 @@ try {
       'x-device-token': 'test-only',
       'proxy-authorization': 'test-only',
       'x-folinel-sync-owner': second.id,
+      'x-folinel-sync-database': syncDatabaseName(second.id),
     });
     assert.equal(result.status, 200);
     assert.ok((await result.text()) === 'clean', '选库或凭据剥离不符合预期');
@@ -197,15 +187,16 @@ try {
     await closed;
   }
   console.info('客户端自报的库被忽略，测试上游没有收到登录或设备凭据。');
+  mkdirSync(join(directory, 'libraries'));
   await start(
     tursodb,
-    ['first.db', '--sync-server', `127.0.0.1:${firstPort}`],
+    [
+      '--sync-dir',
+      join(directory, 'libraries'),
+      '--sync-server',
+      `127.0.0.1:${firstPort}`,
+    ],
     firstPort,
-  );
-  await start(
-    tursodb,
-    ['second.db', '--sync-server', `127.0.0.1:${secondPort}`],
-    secondPort,
   );
 
   async function runClient(phase: string, binary: string) {

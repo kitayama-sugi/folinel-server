@@ -1,0 +1,33 @@
+# 仅在 api 域名挂载。Turso 服务只监听本机；库名只能来自账号 API。
+(folinel_turso) {
+	@sync {
+		method POST
+		path /pull-updates /v2/pipeline
+	}
+	handle @sync {
+		route {
+			header Cache-Control no-store
+			request_header -X-Folinel-Sync-Owner
+			request_header -X-Folinel-Sync-Database
+			forward_auth {args.0} {
+				uri /api/v1/account/library/turso-access
+				copy_headers X-Folinel-Sync-Database
+				header_up -Cookie
+				header_up -X-Device-Token
+			}
+			@assigned header_regexp X-Folinel-Sync-Database ^[a-f0-9]{64}$
+			handle @assigned {
+				rewrite * /db/{http.request.header.X-Folinel-Sync-Database}{path}
+				reverse_proxy {args.1} {
+					header_up -Authorization
+					header_up -Proxy-Authorization
+					header_up -Cookie
+					header_up -X-Device-Token
+					header_up -X-Folinel-Sync-Owner
+					header_up -X-Folinel-Sync-Database
+				}
+			}
+			respond 403
+		}
+	}
+}

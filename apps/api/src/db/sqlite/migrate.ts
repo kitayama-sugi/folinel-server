@@ -64,24 +64,8 @@ async function verifyHistory(tx: SqliteTransaction, allowUpgrade: boolean) {
     )
   )
     throw new Error('SQLite 迁移记录不符合当前版本。');
-  const tables =
-    recorded.length >= 5
-      ? [...baselineTables, 'library_folder']
-      : baselineTables;
-  if (recorded.length >= 6)
-    tables.push(
-      'library_annotation',
-      'library_body',
-      'library_change',
-      'library_entry',
-      'library_entry_tag',
-      'library_position',
-      'library_receipt',
-      'library_tag',
-    );
+  const tables = [...baselineTables];
   if (recorded.length >= 7) tables.push('device_code');
-  if (recorded.length >= 8)
-    tables.push('library_upload_state', 'library_retention');
   if (recorded.length >= 10)
     tables.push('ai_subscription', 'ai_period', 'ai_request', 'ai_ledger');
   for (const table of tables)

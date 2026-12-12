@@ -165,81 +165,21 @@ try {
     assert.equal(chunk.done, false);
     text += decoder.decode(chunk.value);
   }
-  const folders = '/api/v1/account/library/folders';
-  const folderId = crypto.randomUUID();
-  const created = await send(
-    folders,
-    'POST',
-    { id: folderId, name: '待读' },
-    token,
-  );
-  assert.equal(created.status, 200);
-  while (!text.includes('"version":"2"')) {
-    const chunk = await reader.read();
-    assert.equal(chunk.done, false);
-    text += decoder.decode(chunk.value);
-  }
-  const changed = await send(
-    `${folders}/${folderId}`,
-    'PATCH',
-    { name: '本周', baseVersion: '2' },
-    token,
-  );
-  assert.equal(changed.status, 200);
-  const snapshot = (await (
-    await send(folders, 'GET', undefined, token)
-  ).json()) as { data: { version: string; folders: { name: string }[] } };
-  assert.equal(snapshot.data.version, '3');
-  assert.equal(snapshot.data.folders[0]?.name, '本周');
   assert.equal(
     (
       await send(
-        `${folders}/${folderId}`,
-        'PATCH',
-        { name: '过时', baseVersion: '2' },
-        token,
+        '/api/v1/account/library/turso-access',
+        'GET',
+        undefined,
+        desktopToken,
       )
     ).status,
-    409,
+    200,
   );
-  const tagId = crypto.randomUUID();
-  const mutation = {
-    operationId: crypto.randomUUID(),
-    client: { id: crypto.randomUUID(), sequence: '1' },
-    change: { type: 'tag.create', id: tagId, name: '同步标签' },
-  };
-  const base = '/api/v1/account/library';
-  const tagResponse = await send(`${base}/mutations`, 'POST', mutation, token);
-  assert.equal(tagResponse.status, 200);
-  while (!text.includes('"version":"4"')) {
-    const chunk = await reader.read();
-    assert.equal(chunk.done, false);
-    text += decoder.decode(chunk.value);
-  }
-  const changes = await (
-    await send(`${base}/changes?afterVersion=3`, 'GET', undefined, desktopToken)
-  ).json();
-  assert.deepEqual(changes, {
-    data: {
-      changes: [
-        {
-          resource: 'tag',
-          id: tagId,
-          entryId: null,
-          deleted: false,
-          version: '4',
-        },
-      ],
-      untilVersion: '4',
-      nextVersion: '4',
-      hasMore: false,
-    },
-  });
-  const tag = (await (
-    await send(`${base}/tags/${tagId}`, 'GET', undefined, desktopToken)
-  ).json()) as { data: { id: string; name: string } };
-  assert.equal(tag.data.name, '同步标签');
-  assert.equal(tag.data.id, tagId);
+  assert.equal(
+    (await send('/api/v1/account/library/mutations', 'POST', {}, token)).status,
+    404,
+  );
   abort.abort();
   await reader.cancel().catch(() => {});
   assert.equal(
