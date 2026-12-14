@@ -30,7 +30,9 @@ export function createTransactionSessionReader(
       deferSessionRefresh: true,
     },
     verification: { ...currentOptions.verification, disableCleanup: true },
-    database: (normalized) => {
+    database: (
+      normalized: Parameters<typeof reference>[0],
+    ): ReturnType<typeof reference> => {
       const adapters = new WeakMap<
         SqliteTransaction,
         ReturnType<typeof reference>

@@ -7,7 +7,9 @@ const app = createApp(authHandler, { docsEnabled: false });
 
 function getAdminSession(headers?: Record<string, string>) {
   return app.handle(
-    new Request('http://localhost/api/admin/v1/me', { headers }),
+    new Request('http://localhost/api/admin/v1/me', {
+      headers: headers ?? {},
+    }),
   );
 }
 
