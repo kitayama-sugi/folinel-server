@@ -8,13 +8,12 @@ import 'package:crdt_lf_sqlite/crdt_lf_sqlite.dart';
 import 'package:folinel_crdt/folinel_crdt.dart';
 import 'package:http/http.dart' as http;
 
+import 'src/sse_hub.dart';
+
 typedef Authorize = Future<String?> Function(String bearer);
 
 const _maxBodyBytes = 32 * 1024 * 1024;
-const _maxGlobalSse = 512;
-const _maxAccountSse = 16;
 const _idleDuration = Duration(minutes: 10);
-const _keepaliveInterval = Duration(seconds: 25);
 const _defaultAuthCacheTtl = Duration(minutes: 3);
 const _maxAuthCacheEntries = 2048;
 
@@ -25,7 +24,7 @@ class CrdtServer {
 
   final CRDTSqlite _backend;
   final _DocumentStore _store;
-  final _SseHub _sse;
+  final SseHub _sse;
   final HttpServer _http;
   final http.Client? _client;
 
@@ -40,7 +39,7 @@ class CrdtServer {
   }) async {
     final backend = CRDTSqlite.open(path);
     final store = _DocumentStore(backend);
-    final sse = _SseHub();
+    final sse = SseHub();
     final client = authorize == null ? http.Client() : null;
     final authCache = <String, ({String libraryId, DateTime expiresAt})>{};
 
@@ -197,8 +196,7 @@ class CrdtServer {
       final serverVector = doc.getVersionVector();
       final changes = doc.exportChangesNewerThan(clientVector);
       final snapshot = doc.snapshot;
-      final includeSnapshot =
-          snapshot != null && clientVector.entries.isEmpty;
+      final includeSnapshot = snapshot != null && clientVector.entries.isEmpty;
       return (
         versionVector: serverVector,
         changes: changes,
@@ -217,21 +215,28 @@ class CrdtServer {
   }
 
   Future<void> _handleEvents(HttpRequest request, String libraryId) async {
-    if (!_sse.canAccept(libraryId)) {
+    final response = request.response;
+    final client = _sse.acquire(libraryId, response);
+    if (client == null) {
       request.response.statusCode = HttpStatus.tooManyRequests;
       await request.response.close();
       return;
     }
-    final response = request.response;
-    response.statusCode = HttpStatus.ok;
-    response.bufferOutput = false;
-    response.headers.set(HttpHeaders.contentTypeHeader, 'text/event-stream');
-    response.headers.set(HttpHeaders.cacheControlHeader, 'no-cache');
-    response.headers.set('x-accel-buffering', 'no');
-    response.headers.set(syncProtocolHeader, syncProtocolVersion);
-    response.write(': connected\n\n');
-    await response.flush();
-    await _sse.attach(libraryId, response);
+    try {
+      response.statusCode = HttpStatus.ok;
+      response.bufferOutput = false;
+      response.headers.set(HttpHeaders.contentTypeHeader, 'text/event-stream');
+      response.headers.set(
+        HttpHeaders.cacheControlHeader,
+        'no-cache, no-transform',
+      );
+      response.headers.set('x-accel-buffering', 'no');
+      response.headers.set(syncProtocolHeader, syncProtocolVersion);
+      await client.start();
+      await client.done;
+    } finally {
+      await client.close();
+    }
   }
 
   Future<Map<String, Object?>> _readJsonBody(HttpRequest request) async {
@@ -316,7 +321,10 @@ class _DocumentStore {
         completer.completeError(error, stack);
       }
     });
-    _queues[libraryId] = next.then((_) {}, onError: (Object _, StackTrace _) {});
+    _queues[libraryId] = next.then(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
     return completer.future;
   }
 
@@ -365,94 +373,5 @@ class _DocumentEntry {
     _idleTimer = null;
     await persistent.persistence.dispose();
     persistent.document.dispose();
-  }
-}
-
-class _SseHub {
-  final _clients = <String, Set<_SseClient>>{};
-  int _total = 0;
-  bool _closed = false;
-
-  bool canAccept(String libraryId) {
-    if (_closed || _total >= _maxGlobalSse) return false;
-    final accountClients = _clients[libraryId];
-    return accountClients == null || accountClients.length < _maxAccountSse;
-  }
-
-  Future<void> attach(String libraryId, HttpResponse response) async {
-    final client = _SseClient(response);
-    _clients.putIfAbsent(libraryId, () => <_SseClient>{}).add(client);
-    _total++;
-    try {
-      await client.done;
-    } finally {
-      final group = _clients[libraryId];
-      if (group != null && group.remove(client)) {
-        _total--;
-        if (group.isEmpty) _clients.remove(libraryId);
-      }
-      await client.close();
-    }
-  }
-
-  void notify(String libraryId) {
-    final group = _clients[libraryId];
-    if (group == null || group.isEmpty) return;
-    for (final client in group.toList()) {
-      client.send('event: update\ndata: 1\n\n');
-    }
-  }
-
-  Future<void> close() async {
-    _closed = true;
-    final all = [for (final group in _clients.values) ...group];
-    _clients.clear();
-    _total = 0;
-    await Future.wait(all.map((client) => client.close()));
-  }
-}
-
-class _SseClient {
-  _SseClient(this._response) {
-    _keepalive = Timer.periodic(_keepaliveInterval, (_) {
-      send(': keepalive\n\n');
-    });
-    unawaited(
-      _response.done.whenComplete(() {
-        if (!_done.isCompleted) _done.complete();
-      }),
-    );
-  }
-
-  final HttpResponse _response;
-  final _done = Completer<void>();
-  Timer? _keepalive;
-  bool _closed = false;
-
-  Future<void> get done => _done.future;
-
-  void send(String frame) {
-    if (_closed) return;
-    try {
-      _response.write(frame);
-      unawaited(
-        _response.flush().catchError((Object _) {
-          unawaited(close());
-        }),
-      );
-    } catch (_) {
-      unawaited(close());
-    }
-  }
-
-  Future<void> close() async {
-    if (_closed) return;
-    _closed = true;
-    _keepalive?.cancel();
-    _keepalive = null;
-    if (!_done.isCompleted) _done.complete();
-    try {
-      await _response.close();
-    } catch (_) {}
   }
 }

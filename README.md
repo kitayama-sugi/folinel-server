@@ -1,6 +1,6 @@
 # Folinel Server
 
-Folinel 提供账号登录、会员兑换与阅读内容的跨端同步。Bun / Elysia API 和 React 管理后台共用一个发布版本；内容使用 **crdt_lf 5.5.0 + crdt_socket_sync 0.10.2+1**，由独立 Dart 服务持久化并同步。Caddy 提供 HTTPS 和 WebSocket 代理。
+Folinel 提供账号登录、会员兑换与阅读内容的跨端同步。Bun / Elysia API 和 React 管理后台共用一个发布版本；内容使用 **crdt_lf 5.5.0**，由独立 Dart 服务持久化并同步。Caddy 提供 HTTPS、HTTP 推拉与 SSE 代理。
 
 不再使用 Turso、设备绑定、登录台数限制或设备／会话管理界面。保留基础登录、退出、扫码授权和账号安全撤销。客户端 ZIP 导入／导出及自动备份已经移除；旧内容不迁入 CRDT。
 
@@ -23,10 +23,11 @@ API 使用 Bun 1.4.4；Dart 服务需要 Dart 3.14.0+。Flutter 项目通过路�
 
 ## 同步行为
 
-- 客户端按源站和用户隔离本机数据库。正文、文件夹、标签、归类、划线、想法和阅读位置先在本机保存，再通过官方 WebSocket 协议同步，断线重连补齐。
+- 客户端按源站和用户隔离本机数据库。正文、文件夹、标签、归类、划线、想法和阅读位置先在本机保存，再通过 HTTP 推拉同步；SSE 通知唤醒其他客户端拉取，断线恢复后补齐。
 - Drift 阅读表与 CRDT 二进制日志在同一事务保存；远端合并后更新查询投影。CRDT 的变化和协议快照属于当前同步数据，不是导出的备份。
 - 相同文章、起止位置及原引文的划线共用稳定身份。想法按设备保存时间取值，补传／重试不更新时间；设备时钟偏差会影响顺序。
-- `GET /api/v1/account/library/crdt-access` 返回本人 `ownerId` 与 `libraryId`。WebSocket 地址为 `/api/v1/account/library/crdt`，Bearer 只放请求头，不放 URL。服务端对收发逐次复核本人基础会话，客户端不能选其它账号的文档。
+- `GET /api/v1/account/library/crdt-access` 返回本人 `ownerId` 与 `libraryId`。同步入口为 `/api/v1/account/library/crdt/push`、`/pull` 和 `/events`，Bearer 只放请求头，不放 URL；客户端不能选其它账号的文档。
+- 每个前台客户端保留一条 SSE，手动同步复用它。服务端监听实际网络连接的 EOF／错误，断开和写入超时会释放连接名额；同账号最多 16 条、全局最多 512 条活动 SSE 属于资源保护，不是登录设备额度。达到上限返回 429，客户端等待退避后恢复，不清除内容或退出账号。
 
 ## 部署
 
@@ -37,7 +38,7 @@ Debian / Ubuntu 单机 systemd，公网开放 TCP 80、443。安装 Bun 1.4.4、
 | `whispera.ink` | 官网 `/srv/folinel/site`，并代理账号 API 与同步 |
 | `www.whispera.ink` | 跳转根域名 |
 | `admin.whispera.ink` | 后台静态文件，同源代理 API |
-| `api.whispera.ink` | API 与 CRDT WebSocket |
+| `api.whispera.ink` | API、CRDT HTTP 推拉与 SSE |
 
 在仓库根目录以 root 执行：
 
