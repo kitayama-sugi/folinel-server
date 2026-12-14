@@ -15,6 +15,8 @@ const _maxGlobalSse = 512;
 const _maxAccountSse = 16;
 const _idleDuration = Duration(minutes: 10);
 const _keepaliveInterval = Duration(seconds: 25);
+const _defaultAuthCacheTtl = Duration(minutes: 3);
+const _maxAuthCacheEntries = 2048;
 
 /// 官方 CRDT HTTP + SSE 服务端：
 /// /push 和 /pull 负责数据同步，/events 通过 SSE 推送轻量更新通知。
@@ -34,26 +36,52 @@ class CrdtServer {
     required Uri authUri,
     int port = 8790,
     Authorize? authorize,
+    Duration authCacheTtl = _defaultAuthCacheTtl,
   }) async {
     final backend = CRDTSqlite.open(path);
     final store = _DocumentStore(backend);
     final sse = _SseHub();
     final client = authorize == null ? http.Client() : null;
+    final authCache = <String, ({String libraryId, DateTime expiresAt})>{};
 
     Future<String?> verify(String bearer) async {
       if (!RegExp(r'^Bearer \S+$', caseSensitive: false).hasMatch(bearer)) {
         return null;
       }
-      if (authorize != null) return authorize(bearer);
-      final response = await client!
-          .get(authUri, headers: {'authorization': bearer})
-          .timeout(const Duration(seconds: 5));
-      if (response.statusCode == 401 || response.statusCode == 403) return null;
-      if (response.statusCode != 200) throw const HttpException('身份服务暂不可用');
-      final data = jsonDecode(response.body) as Map;
-      final libraryId = (data['data'] as Map)['libraryId'] as String;
-      if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(libraryId)) {
-        throw const FormatException('无效内容库身份');
+      final now = DateTime.now();
+      final cached = authCache[bearer];
+      if (cached != null) {
+        if (cached.expiresAt.isAfter(now)) return cached.libraryId;
+        authCache.remove(bearer);
+      }
+      String? libraryId;
+      if (authorize != null) {
+        libraryId = await authorize(bearer);
+      } else {
+        final response = await client!
+            .get(authUri, headers: {'authorization': bearer})
+            .timeout(const Duration(seconds: 5));
+        if (response.statusCode == 401 || response.statusCode == 403) {
+          return null;
+        }
+        if (response.statusCode != 200) {
+          throw const HttpException('身份服务暂不可用');
+        }
+        final data = jsonDecode(response.body) as Map;
+        final id = (data['data'] as Map)['libraryId'] as String;
+        if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(id)) {
+          throw const FormatException('无效内容库身份');
+        }
+        libraryId = id;
+      }
+      if (libraryId != null && authCacheTtl > Duration.zero) {
+        if (authCache.length >= _maxAuthCacheEntries) {
+          authCache.remove(authCache.keys.first);
+        }
+        authCache[bearer] = (
+          libraryId: libraryId,
+          expiresAt: now.add(authCacheTtl),
+        );
       }
       return libraryId;
     }
