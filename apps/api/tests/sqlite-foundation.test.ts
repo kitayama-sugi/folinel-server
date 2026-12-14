@@ -49,7 +49,6 @@ describe('SQLite 基础层（逐测试隔离文件）', () => {
       'audit_event',
       'blocked_email_domain',
       'device_code',
-      'login_device',
       'membership',
       'membership_point_grant',
       'redemption_code',

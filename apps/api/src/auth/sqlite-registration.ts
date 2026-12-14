@@ -1,4 +1,3 @@
-import { APIError } from 'better-auth/api';
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import type { Database } from '../db/sqlite/runtime';
 import {
@@ -10,11 +9,6 @@ import {
 } from '../db/sqlite/schema';
 import { normalizeEmailDomain } from './email-domain-validation';
 import {
-  assertDeviceLoginSaved,
-  bindLoginDevice,
-  recordDeviceLogin,
-} from './login-devices';
-import {
   createRegistrationWorkflow,
   type RegistrationStorage,
 } from './registration-workflow';
@@ -23,25 +17,9 @@ import { createSqliteAuth } from './sqlite';
 // 调用方共用已打开的 store；本服务不创建库、不缓存 tx、不自行重试或管理生命周期。
 export function createSqliteRegistrationService(store: Database) {
   const storage: RegistrationStorage = {
-    transaction: (email, deviceLogin, work) =>
+    transaction: (email, work) =>
       store.transaction(async (transaction) => {
-        const auth = createSqliteAuth(transaction, async (record) => {
-          if (!deviceLogin)
-            throw new APIError('FORBIDDEN', {
-              code: 'DEVICE_BINDING_REQUIRED',
-              message: '请使用项目的设备绑定登录入口。',
-            });
-          return {
-            data: {
-              ...record,
-              deviceId: await bindLoginDevice(
-                transaction,
-                record.userId,
-                deviceLogin,
-              ),
-            },
-          };
-        });
+        const auth = createSqliteAuth(transaction);
         return work({
           auth,
           readUser: async () => {
@@ -108,10 +86,6 @@ export function createSqliteRegistrationService(store: Database) {
               outcome: 'success',
             });
           },
-          recordDeviceLogin: (attempt) =>
-            recordDeviceLogin(transaction, attempt),
-          assertDeviceLoginSaved: (attempt, sessionId) =>
-            assertDeviceLoginSaved(transaction, attempt, sessionId),
         });
       }),
   };

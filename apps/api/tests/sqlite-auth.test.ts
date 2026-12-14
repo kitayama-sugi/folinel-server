@@ -20,15 +20,8 @@ const password = 'sqlite-test-password';
 let directory: string;
 let database: Awaited<ReturnType<typeof openSqliteDatabase>>;
 
-// 本步只验证库的存储能力；公开登录的设备规则尚未迁移，不能放开 HTTP 会话创建。
-const scopedAuth = (db: SqliteExecutor = database.db) =>
-  createSqliteAuth(db, async (_record, context) => {
-    if (context?.request)
-      throw new APIError('FORBIDDEN', {
-        code: 'DEVICE_BINDING_REQUIRED',
-        message: '请使用项目的设备绑定登录入口。',
-      });
-  });
+// 本文件验证库的基础会话与存储能力；公开路由白名单另由 HTTP 套件验证。
+const scopedAuth = (db: SqliteExecutor = database.db) => createSqliteAuth(db);
 
 beforeEach(async () => {
   directory = mkdtempSync(join(tmpdir(), 'folinel-sqlite-auth-test-'));
@@ -227,7 +220,7 @@ describe('SQLite 与 Better Auth（逐测试隔离文件，不挂载业务路由
       await scopedAuth().api.getSession({ headers: nextHeaders }),
     ).toBeNull();
   });
-  it('原生密码注册保持关闭，HTTP 密码登录不能跳过显式会话 hook', async () => {
+  it('原生密码注册保持关闭，HTTP 密码登录可直接创建基础会话', async () => {
     const { userId } = await register();
     await expect(
       scopedAuth().api.signUpEmail({
@@ -241,10 +234,10 @@ describe('SQLite 与 Better Auth（逐测试隔离文件，不挂载业务路由
         body: JSON.stringify({ email, password }),
       }),
     );
-    expect(response.status).toBe(403);
-    expect(response.headers.get('set-auth-token')).toBeNull();
+    expect(response.status).toBe(200);
+    expect(response.headers.get('set-auth-token')).toBeTruthy();
     expect((await database.db.select().from(user))[0]?.id).toBe(userId);
-    expect(await database.db.select().from(session)).toHaveLength(1);
+    expect(await database.db.select().from(session)).toHaveLength(2);
   });
   it('拒绝孤立账户／会话，删除账号会级联清理认证关联', async () => {
     const { userId } = await register();

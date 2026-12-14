@@ -1,4 +1,3 @@
-import { enforceDevicePolicy } from '../../auth/login-devices';
 import {
   AccessRejected,
   requireTransactionAccountSession,
@@ -11,17 +10,11 @@ export async function syncOwner(authorization: string) {
   try {
     const checked = await db.transaction(async (tx) => {
       const current = await requireTransactionAccountSession(tx, authorization);
-      if (!current.session.deviceId) throw new AccessRejected('unauthorized');
-      const policy = await enforceDevicePolicy(tx, current.user.id);
-      // 被清退的会话返回事务结果，先提交撤销与审计，再在事务外拒绝请求。
-      if (policy.removed.has(current.session.id))
-        return { authorized: false } as const;
       if (current.session.expiresAt.getTime() <= Date.now())
         throw new AccessRejected('unauthorized');
-      return { authorized: true, owner: current.user.id } as const;
+      return current.user.id;
     });
-    if (!checked.authorized) throw new AccessRejected('unauthorized');
-    return checked.owner;
+    return checked;
   } catch (error) {
     if (error instanceof AccessRejected)
       throw new LibraryError(

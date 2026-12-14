@@ -75,38 +75,6 @@ export const user = sqliteTable(
   ],
 );
 
-export const loginDevice = sqliteTable(
-  'login_device',
-  {
-    // 运行时默认，不是数据库函数；直接 SQL 写入须显式提供 UUID。
-    id: text('id').notNull().primaryKey().$defaultFn(randomUUID),
-    userId: text('user_id')
-      .notNull()
-      .references(() => user.id, { onDelete: 'cascade' }),
-    credentialHash: text('credential_hash').notNull().unique(),
-    createdAt: integer('created_at', { mode: 'timestamp_ms' })
-      .default(nowMilliseconds)
-      .notNull(),
-    lastLoggedInAt: integer('last_logged_in_at', { mode: 'timestamp_ms' })
-      .default(nowMilliseconds)
-      .notNull(),
-  },
-  (table) => [
-    unique('login_device_id_user_unique').on(table.id, table.userId),
-    index('login_device_user_login_idx').on(
-      table.userId,
-      sql`${table.lastLoggedInAt} desc`,
-      table.id,
-    ),
-    check('login_device_id_shape', validUuid(table.id)),
-    check('login_device_credential_shape', validHash(table.credentialHash)),
-    check(
-      'login_device_time_shape',
-      sql`${validMilliseconds(table.createdAt)} and ${validMilliseconds(table.lastLoggedInAt)} and ${table.lastLoggedInAt} >= ${table.createdAt}`,
-    ),
-  ],
-);
-
 export const session = sqliteTable(
   'session',
   {
@@ -125,21 +93,10 @@ export const session = sqliteTable(
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
     impersonatedBy: text('impersonated_by'),
-    deviceId: text('device_id'),
   },
   (table) => [
     index('session_userId_idx').on(table.userId),
     index('session_expiry_idx').on(table.expiresAt, table.id),
-    index('session_user_device_expiry_idx').on(
-      table.userId,
-      table.deviceId,
-      table.expiresAt,
-    ),
-    foreignKey({
-      name: 'session_device_user_fk',
-      columns: [table.deviceId, table.userId],
-      foreignColumns: [loginDevice.id, loginDevice.userId],
-    }).onDelete('cascade'),
   ],
 );
 

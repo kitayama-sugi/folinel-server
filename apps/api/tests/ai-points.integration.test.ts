@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { eq, sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app';
-import { deviceLimitFor } from '../src/auth/device-policy';
 import { initializeSqliteDatabase } from '../src/db/sqlite/migrate';
 import { db } from '../src/db/sqlite/runtime';
 import * as t from '../src/db/sqlite/schema';
@@ -67,19 +66,10 @@ beforeEach(async () => {
       email: 'ai@example.test',
       emailVerified: true,
     });
-    const deviceId = randomUUID();
-    await tx.insert(t.loginDevice).values({
-      id: deviceId,
-      userId: 'owner',
-      credentialHash: 'a'.repeat(64),
-      createdAt: anchor,
-      lastLoggedInAt: anchor,
-    });
     await tx.insert(t.session).values({
       id: 'session',
       userId: 'owner',
       token: 'ai-test-token',
-      deviceId,
       expiresAt: new Date('2030-01-01T00:00:00Z'),
       createdAt: anchor,
       updatedAt: anchor,
@@ -294,10 +284,8 @@ describe('AI 月度点数真实 SQLite', () => {
     );
     expect((await get()).status).toBe(403);
   });
-  it('撤销会话或未绑定设备不能读取／消费点数', async () => {
-    await store.transaction((tx) =>
-      tx.update(t.session).set({ deviceId: null }),
-    );
+  it('撤销基础会话后不能读取／消费点数', async () => {
+    await store.transaction((tx) => tx.delete(t.session));
     await expect(balance()).rejects.toMatchObject({ status: 'unauthorized' });
     await expect(reserve()).rejects.toMatchObject({ status: 'unauthorized' });
   });
@@ -473,22 +461,5 @@ describe('AI 月度点数真实 SQLite', () => {
     expect(
       await store.transaction((tx) => tx.select().from(t.aiRequest)),
     ).toEqual([]);
-  });
-  it('Pro+继承不限设备，过期回Free；不启用历史Max', () => {
-    expect(
-      deviceLimitFor(
-        [{ plan: 'pro_plus', expiresAt: new Date(now.getTime() + 1) }],
-        now.getTime(),
-      ),
-    ).toBeNull();
-    expect(
-      deviceLimitFor([{ plan: 'pro_plus', expiresAt: now }], now.getTime()),
-    ).toBe(2);
-    expect(
-      deviceLimitFor(
-        [{ plan: 'max', expiresAt: new Date(now.getTime() + 1) }],
-        now.getTime(),
-      ),
-    ).toBe(2);
   });
 });

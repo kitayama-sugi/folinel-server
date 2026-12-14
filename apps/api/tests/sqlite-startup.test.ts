@@ -144,7 +144,7 @@ it.each([3, 4, 5, 6, 7, 8])(
   },
 );
 
-it('从 0009 仅删除旧内容表；账号、设备、会话、会员、审计、AI 额度和通知保持原值', async () => {
+it('从 0009 删除旧内容与设备结构；账号、基础会话、会员、审计、AI 额度和通知保持原值', async () => {
   await openPreviousVersion(9);
   const device = randomUUID();
   const folder = randomUUID();
@@ -198,7 +198,6 @@ it('从 0009 仅删除旧内容表；账号、设备、会话、会员、审计�
       for (const table of [
         'user',
         'account',
-        'login_device',
         'session',
         'membership',
         'audit_event',
@@ -206,9 +205,12 @@ it('从 0009 仅删除旧内容表；账号、设备、会话、会员、审计�
         'ai_period',
         'sync_notification_state',
       ])
-        records[table] = await tx.all(
-          sql`select * from ${sql.identifier(table)}`,
-        );
+        records[table] =
+          table === 'session'
+            ? await tx.all(
+                sql`select id,user_id,token,expires_at,created_at,updated_at,ip_address,user_agent,impersonated_by from session`,
+              )
+            : await tx.all(sql`select * from ${sql.identifier(table)}`);
       return records;
     });
   const before = await accountRecords();

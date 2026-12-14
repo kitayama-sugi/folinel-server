@@ -1,5 +1,4 @@
 import { Elysia } from 'elysia';
-import { checkDeviceRequest } from './plugins/device-access';
 import { publicErrorResponse } from './plugins/error-response';
 import { createOpenApiPlugin, readDocsEnabled } from './plugins/openapi';
 import { accountRoutes } from './routes/account';
@@ -34,7 +33,6 @@ export function createApp(authHandler?: AuthHandler, options: AppOptions = {}) {
 
   // 不返回异常对象，避免错误原文、路径或查询参数进入响应。
   const app = new Elysia()
-    .onRequest(({ request }) => checkDeviceRequest(request))
     .onError(({ error }) => publicErrorResponse(error))
     .use(registrationRoutes)
     .use(passwordResetRoutes)

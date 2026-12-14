@@ -54,7 +54,6 @@ describe('无 ID 注册接口契约', () => {
     vi.mocked(verifyRegistration).mockResolvedValue({
       status: 'registered',
       data: { token: 'test-bearer', user: details },
-      deviceToken: `DEV-${'d'.repeat(64)}`,
     });
   });
   afterEach(() => {
@@ -108,12 +107,10 @@ describe('无 ID 注册接口契约', () => {
     expect(verifyRegistration).toHaveBeenCalledExactlyOnceWith(body);
   });
 
-  it('注册自动登录仅在响应头发布已提交的设备凭据，不增加成功体秘密字段', async () => {
-    const deviceToken = `DEV-${'a'.repeat(64)}`;
+  it('注册自动登录只发布基础 Bearer，不返回设备凭据', async () => {
     const result = {
       status: 'registered' as const,
       data: { token: 'test-bearer', user: details },
-      deviceToken,
     };
     vi.mocked(verifyRegistration).mockResolvedValue(result);
     const response = await request(
@@ -121,14 +118,14 @@ describe('无 ID 注册接口契约', () => {
       '/api/v1/auth/verify-registration',
     );
     expect(response.status).toBe(200);
-    expect(response.headers.get('set-device-token') === deviceToken).toBe(true);
-    expect(response.headers.get('access-control-expose-headers')).toContain(
-      'set-device-token',
+    expect(response.headers.has('set-device-token')).toBe(false);
+    expect(response.headers.get('access-control-expose-headers')).toBe(
+      'set-auth-token',
     );
     expect(await response.json()).toEqual({ data: result.data });
   });
 
-  it('设备秘密只从请求头传给注册服务，正文设备 ID／秘密不能覆盖', async () => {
+  it('旧设备头及正文设备字段不再参与注册', async () => {
     const deviceToken = `DEV-${'b'.repeat(64)}`;
     const body = {
       email: details.email,
@@ -147,16 +144,11 @@ describe('无 ID 注册接口契约', () => {
     expect(response.status).toBe(200);
     expect(verifyRegistration).toHaveBeenCalledExactlyOnceWith({
       ...body,
-      deviceToken,
     });
   });
 
-  it('会话设备关联使用官方服务端附加字段，不能由客户端输入', () => {
-    expect(auth.options.session?.additionalFields?.deviceId).toMatchObject({
-      type: 'string',
-      input: false,
-      required: false,
-    });
+  it('基础会话不再配置设备附加字段', () => {
+    expect(auth.options.session).not.toHaveProperty('additionalFields');
   });
 
   it.each([

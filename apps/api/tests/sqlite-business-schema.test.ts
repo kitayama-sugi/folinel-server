@@ -33,16 +33,6 @@ async function insert(table: string, values: Values) {
     args: entries.map(([, value]) => value),
   });
 }
-function device(values: Values = {}) {
-  return insert('login_device', {
-    id: uuid,
-    user_id: 'one',
-    credential_hash: 'a'.repeat(64),
-    created_at: now,
-    last_logged_in_at: now,
-    ...values,
-  });
-}
 function code(values: Values = {}) {
   return insert('redemption_code', {
     id: uuid,
@@ -66,12 +56,11 @@ function membership(values: Values = {}) {
     ...values,
   });
 }
-function session(id: string, userId: string, deviceId: string | null) {
+function session(id: string, userId: string) {
   return insert('session', {
     id,
     token: `test-${id}`,
     user_id: userId,
-    device_id: deviceId,
     expires_at: now + 86400000,
     updated_at: now,
   });
@@ -105,7 +94,7 @@ afterEach(() => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-describe('SQLite 业务结构：域名、设备和会话归属', () => {
+describe('SQLite 业务结构：域名和基础会话归属', () => {
   it('只预置三条域名配置，业务表及同步通知表为空', async () => {
     expect(
       (
@@ -115,7 +104,6 @@ describe('SQLite 业务结构：域名、设备和会话归属', () => {
       ).rows.map((row) => row.domain),
     ).toEqual(['hotmail.com', 'live.com', 'outlook.com']);
     for (const table of [
-      'login_device',
       'membership',
       'redemption_code',
       'membership_point_grant',
@@ -150,73 +138,20 @@ describe('SQLite 业务结构：域名、设备和会话归属', () => {
       (await database.client.execute('pragma foreign_keys')).rows[0]?.[0],
     ).toBe(1);
   });
-  it('禁止绑定他人或未知设备，允许同设备多会话及空设备过渡', async () => {
-    await device();
-    await expect(session('wrong-owner', 'two', uuid)).rejects.toThrow();
-    await expect(session('unknown-device', 'one', otherUuid)).rejects.toThrow();
-    await session('valid-one', 'one', uuid);
-    await session('valid-two', 'one', uuid);
-    await session('unbound', 'two', null);
+  it('同账号可以创建多个基础会话，未知用户仍被外键拒绝', async () => {
+    await expect(session('unknown-owner', 'missing')).rejects.toThrow();
+    await session('valid-one', 'one');
+    await session('valid-two', 'one');
+    await session('remaining', 'two');
     expect(await count('session')).toBe(3);
   });
-  it('删除设备仅级联目标设备会话，删除用户级联其设备和认证记录', async () => {
-    await device();
-    await device({
-      id: otherUuid,
-      user_id: 'two',
-      credential_hash: 'b'.repeat(64),
-    });
-    await session('target', 'one', uuid);
-    await session('remaining', 'two', otherUuid);
-    await session('unbound', 'one', null);
-    await database.client.execute({
-      sql: 'delete from login_device where id=?',
-      args: [uuid],
-    });
-    expect(
-      (await database.db.select().from(schema.session))
-        .map((row) => row.id)
-        .sort(),
-    ).toEqual(['remaining', 'unbound']);
+  it('删除用户仍级联其基础会话，不影响其他账号', async () => {
+    await session('target', 'one');
+    await session('remaining', 'two');
     await database.db.delete(schema.user).where(eq(schema.user.id, 'two'));
-    expect(await count('login_device')).toBe(0);
     expect(
       (await database.db.select().from(schema.session)).map((row) => row.id),
-    ).toEqual(['unbound']);
-  });
-  it.each([
-    ['非法 UUID', { id: 'invalid' }],
-    ['大写 UUID', { id: 'AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA' }],
-    ['空主键', { id: null }],
-    ['UUID 尾随零字符', { id: `${uuid}\0` }],
-    ['UUID 内嵌零字符', { id: `${uuid.slice(0, -1)}\0` }],
-    ['UUID 多余分隔符', { id: `-${uuid.slice(1)}` }],
-    ['短哈希', { credential_hash: 'a'.repeat(63) }],
-    ['大写哈希', { credential_hash: 'A'.repeat(64) }],
-    ['非十六进制哈希', { credential_hash: 'g'.repeat(64) }],
-    ['哈希内嵌零字符', { credential_hash: `${'a'.repeat(63)}\0` }],
-    ['哈希尾随零字符', { credential_hash: `${'a'.repeat(64)}\0` }],
-    ['小数时间', { created_at: now + 0.5 }],
-    ['文本时间', { created_at: 'yesterday' }],
-    [
-      '超范围时间',
-      { created_at: 8640000000000001, last_logged_in_at: 8640000000000001 },
-    ],
-    ['倒退时间', { last_logged_in_at: now - 1 }],
-    ['不存在用户', { user_id: 'missing' }],
-  ] satisfies [string, Values][])('设备拒绝%s', async (_label, values) => {
-    await expect(device(values)).rejects.toThrow();
-  });
-  it('设备秘密哈希唯一且直接更新也不能绕过约束', async () => {
-    await device();
-    await expect(device({ id: otherUuid, user_id: 'two' })).rejects.toThrow();
-    await expect(
-      database.client.execute('update login_device set last_logged_in_at=0'),
-    ).rejects.toThrow();
-    await session('bound', 'one', uuid);
-    await expect(
-      database.client.execute("update login_device set user_id='two'"),
-    ).rejects.toThrow();
+    ).toEqual(['target']);
   });
 });
 
@@ -468,13 +403,6 @@ describe('SQLite 业务结构：会员、兑换码与一次赠点', () => {
     ).rejects.toThrow();
   });
   it('Drizzle 默认 UUID／时间映射正确，业务多表失败整笔回滚', async () => {
-    const [createdDevice] = await database.db
-      .insert(schema.loginDevice)
-      .values({ userId: 'one', credentialHash: 'd'.repeat(64) })
-      .returning();
-    expect(createdDevice?.id).toMatch(/^[a-f0-9-]{36}$/);
-    expect(createdDevice?.createdAt).toBeInstanceOf(Date);
-    expect(createdDevice?.lastLoggedInAt).toEqual(createdDevice?.createdAt);
     const redeem = async (fail: boolean) =>
       database.db.transaction(async (tx) => {
         const [createdCode] = await tx
@@ -585,7 +513,7 @@ describe('SQLite 业务结构：审计精度及迁移保留', () => {
       ),
     ).rejects.toThrow();
   });
-  it('审计、设备、会话与兑换码查询保留对应索引方向', async () => {
+  it('审计、基础会话与兑换码查询保留对应索引方向', async () => {
     const indexes: Record<string, [string, number][]> = {
       audit_event_created_id_idx: [
         ['created_at', 1],
@@ -601,16 +529,7 @@ describe('SQLite 业务结构：审计精度及迁移保留', () => {
         ['created_at', 1],
         ['id', 1],
       ],
-      login_device_user_login_idx: [
-        ['user_id', 0],
-        ['last_logged_in_at', 1],
-        ['id', 0],
-      ],
-      session_user_device_expiry_idx: [
-        ['user_id', 0],
-        ['device_id', 0],
-        ['expires_at', 0],
-      ],
+      session_userId_idx: [['user_id', 0]],
       redemption_code_created_idx: [
         ['created_at', 1],
         ['id', 0],
@@ -676,14 +595,26 @@ describe('SQLite 业务结构：审计精度及迁移保留', () => {
       const before = await Promise.all(
         ['user', 'account', 'session', 'verification'].map(
           async (table) =>
-            (await previous.client.execute(`select * from "${table}"`)).rows,
+            (
+              await previous.client.execute(
+                table === 'session'
+                  ? 'select id,token,user_id,expires_at,created_at,updated_at,ip_address,user_agent,impersonated_by from session'
+                  : `select * from "${table}"`,
+              )
+            ).rows,
         ),
       );
       await migrate(previous.db, { migrationsFolder });
       const after = await Promise.all(
         ['user', 'account', 'session', 'verification'].map(
           async (table) =>
-            (await previous.client.execute(`select * from "${table}"`)).rows,
+            (
+              await previous.client.execute(
+                table === 'session'
+                  ? 'select id,token,user_id,expires_at,created_at,updated_at,ip_address,user_agent,impersonated_by from session'
+                  : `select * from "${table}"`,
+              )
+            ).rows,
         ),
       );
       expect(after).toEqual(before);
@@ -705,10 +636,7 @@ describe('SQLite 业务结构：审计精度及迁移保留', () => {
         foreignKeys
           .filter((row) => row.table === 'login_device')
           .map((row) => [row.from, row.to, row.on_delete]),
-      ).toEqual([
-        ['device_id', 'id', 'CASCADE'],
-        ['user_id', 'user_id', 'CASCADE'],
-      ]);
+      ).toEqual([]);
     } finally {
       previous.close();
     }

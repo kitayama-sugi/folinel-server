@@ -37,10 +37,6 @@ function call(
 
 describe('超管审计查询 HTTP 契约', () => {
   beforeEach(() => {
-    vi.spyOn(authConfig, 'enforceSessionDevicePolicy').mockResolvedValue({
-      checked: true,
-      valid: true,
-    });
     vi.spyOn(adminSessionAuth.api, 'getSession').mockResolvedValue(identity());
     vi.spyOn(audits, 'listAuditEvents').mockResolvedValue({
       status: 'listed',
@@ -115,14 +111,6 @@ describe('超管审计查询 HTTP 契约', () => {
       expect(audits.listAuditEvents).not.toHaveBeenCalled();
     },
   );
-  it('设备策略拒绝时不进入审计查询', async () => {
-    vi.mocked(authConfig.enforceSessionDevicePolicy).mockResolvedValue({
-      checked: true,
-      valid: false,
-    });
-    expect((await call()).status).toBe(401);
-    expect(audits.listAuditEvents).not.toHaveBeenCalled();
-  });
   it.each([
     'limit=0',
     'limit=101',

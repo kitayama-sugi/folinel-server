@@ -89,7 +89,7 @@ export function createSyncNotificationStreamRoutes(
           operationId: 'streamOwnSyncNotifications',
           summary: 'GET /api/v1/account/sync-notifications/stream',
           description:
-            '原有效绑定 Bearer 的本人 SSE；query afterVersion 优先于可选 Last-Event-ID，规范十进制字符串，合法超前 409。连接／重连总发最新状态，不保存完成／已读位置，持续复核设备会话。客户端收到通知后从 Turso 拉取；事件 ID 只标识通知。每设备 6／账号 30 次开流尝试每 60 秒；活动设备 2／账号 16／app 256 条，失败也可计入。5 秒心跳、10 秒资格／最新状态补查；背压无下游需求 30 秒或单次连接 30 分钟结束，可重连。只发可合并版本，不传正文或凭据。',
+            '原有效 Bearer 的本人 SSE；query afterVersion 优先于可选 Last-Event-ID，规范十进制字符串，合法超前 409。连接／重连总发最新状态，不保存完成／已读位置，持续复核基础会话。客户端收到通知后从 Turso 拉取；事件 ID 只标识通知。每基础会话 6／账号 30 次开流尝试每 60 秒；活动连接每会话 2／账号 16／app 256 条，失败也可计入。这是通知资源限制，不是设备或登录台数限制。5 秒心跳、10 秒资格／最新状态补查；背压无下游需求 30 秒或单次连接 30 分钟结束，可重连。只发可合并版本，不传正文或凭据。',
           tags: ['账户'],
           security: [{ bearerAuth: [] }],
         },

@@ -435,9 +435,6 @@ describe('超级管理员删除禁用邮箱域名', () => {
     ).toBe(false);
   });
 });
-vi.mock('../src/plugins/device-access', () => ({
-  checkDeviceRequest: vi.fn().mockResolvedValue(undefined),
-}));
 
 vi.mock('../src/db/sqlite/runtime', async () => ({
   db: (await import('./helpers/sqlite-driver')).database,

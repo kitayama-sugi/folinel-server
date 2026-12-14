@@ -34,7 +34,7 @@ async function logout(page: Page) {
   ).toBeVisible()
 }
 
-test("真实登录、分页、筛选、详情与两次重登复用同一设备", async ({ page }) => {
+test("真实登录、分页、筛选、详情与多次重登无需设备凭据", async ({ page }) => {
   await login(page)
   await expect(
     page.getByRole("heading", { name: "用户管理", exact: true })
@@ -48,6 +48,7 @@ test("真实登录、分页、筛选、详情与两次重登复用同一设备",
   await expect(page.getByText("第 2 页", { exact: false })).toBeVisible()
   await openReader(page)
   await expect(page.getByRole("heading", { name: "会员权益" })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "登录会话" })).toHaveCount(0)
   await expect(
     page.getByRole("button", { name: "设为管理员", exact: true })
   ).toBeVisible()
@@ -63,19 +64,21 @@ test("真实登录、分页、筛选、详情与两次重登复用同一设备",
       page.getByRole("heading", { name: "用户管理", exact: true })
     ).toBeVisible()
   }
-  const count = await page.evaluate(async () => {
+  const status = await page.evaluate(async () => {
     const token = sessionStorage.getItem("folinel.admin.session.v1")
     const response = await fetch("/api/v1/account/devices", {
       headers: { authorization: `Bearer ${token}` },
     })
-    const body = await response.json()
-    return body.data.devices.length
+    return response.status
   })
-  expect(count).toBe(1)
+  expect(status).toBe(404)
   await logout(page)
 })
 
-test("用户停用恢复、管理员任免与真实会话撤销", async ({ page, browser }) => {
+test("用户停用恢复、管理员任免及停用仍撤销基础会话", async ({
+  page,
+  browser,
+}) => {
   const readerContext = await browser.newContext()
   const readerPage = await readerContext.newPage()
   await readerPage.goto("http://127.0.0.1:5175")
@@ -88,16 +91,9 @@ test("用户停用恢复、管理员任免与真实会话撤销", async ({ page,
   ).toBeVisible()
   await login(page)
   await openReader(page)
-  await page.getByRole("button", { name: "撤销", exact: true }).click()
-  await page.getByRole("button", { name: "确认撤销", exact: true }).click()
   await expect(
-    page.getByRole("heading", { name: "撤销登录会话" })
-  ).not.toBeVisible()
-  await readerPage.reload()
-  await expect(
-    readerPage.getByRole("heading", { name: "登录管理后台" })
-  ).toBeVisible()
-  await readerContext.close()
+    page.getByRole("button", { name: "撤销", exact: true })
+  ).toHaveCount(0)
   await page.getByRole("button", { name: "停用账号", exact: true }).click()
   await page
     .getByLabel("原因", { exact: true })
@@ -106,6 +102,11 @@ test("用户停用恢复、管理员任免与真实会话撤销", async ({ page,
   await expect(
     page.getByRole("button", { name: "恢复账号", exact: true })
   ).toBeVisible()
+  await readerPage.reload()
+  await expect(
+    readerPage.getByRole("heading", { name: "登录管理后台" })
+  ).toBeVisible()
+  await readerContext.close()
   await page.getByRole("button", { name: "恢复账号", exact: true }).click()
   await page.getByRole("button", { name: "确认恢复", exact: true }).click()
   await expect(
@@ -333,25 +334,24 @@ test("角色被撤销后及时隐藏管理数据，错误密码不建立会话",
   await logout(page)
 })
 
-test("会员详情展示当前档位、Pro／Pro+各自期限与设备额度", async ({ page }) => {
+test("会员详情展示当前档位和Pro／Pro+各自期限，不展示设备额度", async ({
+  page,
+}) => {
   await login(page)
   for (const sample of [
     {
       email: "reader@example.test",
       plan: "Free",
-      limit: "最多两台设备",
       expiry: "尚未开通 Pro",
     },
     {
       email: "member01@example.test",
       plan: "Pro",
-      limit: "设备不限",
       expiry: "Pro 到期时间：",
     },
     {
       email: "member07@example.test",
       plan: "Free",
-      limit: "最多两台设备",
       expiry: "Pro 已到期：",
     },
   ]) {
@@ -364,9 +364,7 @@ test("会员详情展示当前档位、Pro／Pro+各自期限与设备额度", a
     await expect(page.locator(".membership-current")).toContainText(
       `当前方案：${sample.plan}`
     )
-    await expect(page.locator(".membership-current")).toContainText(
-      sample.limit
-    )
+    await expect(page.locator(".membership-current")).not.toContainText("设备")
     await expect(
       membership.getByText(sample.expiry, {
         exact: sample.expiry === "尚未开通 Pro",

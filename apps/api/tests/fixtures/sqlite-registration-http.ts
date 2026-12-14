@@ -11,7 +11,6 @@ import { initializeSqliteDatabase } from '../../src/db/sqlite/migrate';
 import {
   account,
   auditEvent,
-  loginDevice,
   session,
   user,
   verification,
@@ -92,14 +91,11 @@ try {
     data: { token: string; user: { id: string } };
   };
   assert.equal(response.headers.get('set-auth-token'), body.data.token);
-  assert.match(
-    response.headers.get('set-device-token') ?? '',
-    /^DEV-[a-f0-9]{64}$/,
-  );
+  assert.equal(response.headers.get('set-device-token'), null);
   assert.equal(response.headers.get('set-cookie'), null);
-  for (const table of [user, account, loginDevice, session])
+  for (const table of [user, account, session])
     assert.equal((await database.db.select().from(table)).length, 1);
-  assert.equal((await database.db.select().from(auditEvent)).length, 2);
+  assert.equal((await database.db.select().from(auditEvent)).length, 1);
   const auth = createSqliteAuth(database.db, async () => {
     throw new Error('只验证已建立会话');
   });
@@ -116,7 +112,7 @@ try {
       .status,
     404,
   );
-  console.info('Bun SQLite 注册 HTTP、SMTP 失败、并发确认与绑定会话通过。');
+  console.info('Bun SQLite 注册 HTTP、SMTP 失败、并发确认与基础会话通过。');
 } finally {
   await app?.stop();
   await store?.close();

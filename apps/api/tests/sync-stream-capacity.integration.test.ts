@@ -7,7 +7,6 @@ import type { ReadableStreamDefaultReader } from 'node:stream/web';
 import { eq } from 'drizzle-orm';
 import { expect, it, vi } from 'vitest';
 import { createTransactionAuth } from '../src/auth/config';
-import { createDeviceLoginAttempt } from '../src/auth/device-policy';
 import { initializeSqliteDatabase } from '../src/db/sqlite/migrate';
 import { db } from '../src/db/sqlite/runtime';
 import { session, syncNotificationState, user } from '../src/db/sqlite/schema';
@@ -55,7 +54,6 @@ it('默认 SQLite 队列承载一百账号双设备复核、通知与会话撤�
         for (let device = 0; device < 2; device++) {
           const auth = createTransactionAuth(tx, {
             disableVerificationCleanup: true,
-            deviceLogin: createDeviceLoginAttempt(),
           });
           // 官方仅服务端创建验证码，不调用发信入口。
           const otp = await auth.api.createVerificationOTP({
@@ -71,7 +69,7 @@ it('默认 SQLite 队列承载一百账号双设备复核、通知与会话撤�
             headers: new Headers({ authorization: `Bearer ${token}` }),
             query: { disableCookieCache: true, disableRefresh: true },
           });
-          assert.ok(current?.session.deviceId);
+          assert.ok(current?.session.id);
           identities.push({ userId, token, sessionId: current.session.id });
         }
       });

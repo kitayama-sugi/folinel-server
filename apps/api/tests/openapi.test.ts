@@ -18,7 +18,7 @@ interface DocumentOperation {
 }
 
 describe('在线 OpenAPI 文档开关', () => {
-  it('Turso 本人鉴权公开 Bearer、选库响应头和拒绝契约', async () => {
+  it('CRDT 本人鉴权公开 Bearer、本人库身份和拒绝契约', async () => {
     const response = await createApp(undefined, { docsEnabled: true }).handle(
       new Request('http://localhost/docs/json'),
     );
@@ -27,19 +27,19 @@ describe('在线 OpenAPI 文档开关', () => {
       Object.keys(spec.paths).filter((path) =>
         path.startsWith('/api/v1/account/library'),
       ),
-    ).toEqual(['/api/v1/account/library/turso-access']);
-    expect(spec.paths['/api/v1/account/library/turso-access']).toMatchObject({
+    ).toEqual(['/api/v1/account/library/crdt-access']);
+    expect(spec.paths['/api/v1/account/library/crdt-access']).toMatchObject({
       get: {
         security: [{ bearerAuth: [] }],
         responses: {
-          200: { headers: { 'X-Folinel-Sync-Owner': expect.any(Object) } },
+          200: expect.any(Object),
           401: expect.any(Object),
           403: expect.any(Object),
         },
       },
     });
   });
-  it('扫码登录公开五个项目入口、Bearer 和设备头契约，隐藏原生授权路由', async () => {
+  it('扫码登录公开五个项目入口和基础 Bearer，隐藏原生授权路由', async () => {
     const response = await createApp(undefined, { docsEnabled: true }).handle(
       new Request('http://localhost/docs/json'),
     );
@@ -56,20 +56,14 @@ describe('在线 OpenAPI 文档开关', () => {
     });
     expect(document.paths['/api/v1/auth/qr-login/poll']).toMatchObject({
       post: {
-        parameters: expect.arrayContaining([
-          expect.objectContaining({
-            in: 'header',
-            name: 'x-device-token',
-            required: false,
-          }),
-        ]),
         responses: {
-          200: { headers: { 'set-device-token': expect.any(Object) } },
+          200: expect.any(Object),
           409: expect.any(Object),
           429: { headers: { 'Retry-After': expect.any(Object) } },
         },
       },
     });
+    expect(JSON.stringify(document.paths)).not.toContain('device-token');
     expect(
       Object.keys(document.paths).some((path) =>
         path.startsWith('/api/auth/device'),
@@ -118,7 +112,7 @@ describe('在线 OpenAPI 文档开关', () => {
     vi.unstubAllEnvs();
   });
 
-  it('密码登录与注册确认公开设备头契约，秘密不进入注册正文或成功体', async () => {
+  it('密码登录与注册确认仅发布基础 Bearer，公开契约没有设备凭据', async () => {
     const response = await createApp(undefined, { docsEnabled: true }).handle(
       new Request('http://localhost/docs/json'),
     );
@@ -127,41 +121,10 @@ describe('在线 OpenAPI 文档开关', () => {
     };
     expect(document.paths['/api/auth/sign-in/email']).toMatchObject({
       post: {
-        parameters: expect.arrayContaining([
-          {
-            in: 'header',
-            name: 'X-Device-Token',
-            required: false,
-            schema: {
-              type: 'string',
-              pattern: '^DEV-[a-f0-9]{64}$',
-              writeOnly: true,
-            },
-            description: expect.any(String),
-          },
-        ]),
         responses: {
           200: {
             headers: {
-              'set-device-token': {
-                schema: { type: 'string', pattern: '^DEV-[a-f0-9]{64}$' },
-              },
-            },
-          },
-          409: {
-            content: {
-              'application/json': {
-                schema: {
-                  properties: { code: { enum: ['DEVICE_LIMIT_REACHED'] } },
-                },
-              },
-            },
-          },
-          422: {
-            content: {
-              'application/json': {
-                schema: { properties: { error: expect.any(Object) } },
-              },
+              'set-auth-token': expect.any(Object),
             },
           },
         },
@@ -169,22 +132,15 @@ describe('在线 OpenAPI 文档开关', () => {
     });
     expect(document.paths['/api/v1/auth/verify-registration']).toMatchObject({
       post: {
-        parameters: expect.arrayContaining([
-          expect.objectContaining({
-            in: 'header',
-            name: 'x-device-token',
-            required: false,
-            schema: expect.objectContaining({
-              pattern: '^DEV-[a-f0-9]{64}$',
-              writeOnly: true,
-            }),
-          }),
-        ]),
         responses: {
-          200: { headers: { 'set-device-token': expect.any(Object) } },
+          200: { headers: { 'set-auth-token': expect.any(Object) } },
         },
       },
     });
+    expect(JSON.stringify(document.paths)).not.toContain('device-token');
+    expect(JSON.stringify(document.paths)).not.toContain(
+      'DEVICE_LIMIT_REACHED',
+    );
     const registration = document.paths['/api/v1/auth/verify-registration'] as {
       post: {
         requestBody: {
@@ -222,7 +178,7 @@ describe('在线 OpenAPI 文档开关', () => {
     expect(document.paths).not.toHaveProperty('/api/auth/update-session');
   });
 
-  it('原生会话模型仅公开设备 ID，未知原生错误按项目脱敏 500 记录', async () => {
+  it('原生基础会话模型没有设备字段，未知错误按项目脱敏 500 记录', async () => {
     const response = await createApp(undefined, { docsEnabled: true }).handle(
       new Request('http://localhost/docs/json'),
     );
@@ -232,12 +188,9 @@ describe('在线 OpenAPI 文档开关', () => {
       };
       paths: Record<string, unknown>;
     };
-    expect(
-      document.components.schemas.Session.properties.deviceId,
-    ).toMatchObject({
-      type: 'string',
-      description: expect.stringContaining('服务端登记'),
-    });
+    expect(document.components.schemas.Session.properties).not.toHaveProperty(
+      'deviceId',
+    );
     expect(document.components.schemas.Session.properties).not.toHaveProperty(
       'deviceToken',
     );
@@ -1043,58 +996,18 @@ describe('在线 OpenAPI 文档开关', () => {
     );
   });
 
-  it('会话接口完整公开本人／后台六个动作，列表无 token且原生绕过仍关闭', async () => {
+  it('不公开本人/后台设备或会话管理，基础原生入口白名单不变', async () => {
     const response = await createApp(undefined, { docsEnabled: true }).handle(
       new Request('http://localhost/docs/json'),
     );
     const document = (await response.json()) as {
       paths: Record<string, Record<string, DocumentOperation>>;
     };
-    for (const [path, methods] of [
-      ['/api/v1/account/sessions', ['get']],
-      ['/api/v1/account/sessions/{sessionId}', ['delete']],
-      ['/api/v1/account/sessions/revoke-others', ['post']],
-      ['/api/admin/v1/users/{userId}/sessions', ['get', 'delete']],
-      ['/api/admin/v1/users/{userId}/sessions/{sessionId}', ['delete']],
-    ] as const) {
-      expect(Object.keys(document.paths[path] ?? {}).toSorted()).toEqual(
-        [...methods].toSorted(),
-      );
-      for (const method of methods)
-        expect(document.paths[path]?.[method]?.security).toEqual([
-          { bearerAuth: [] },
-        ]);
-    }
-    for (const path of [
-      '/api/v1/account/sessions',
-      '/api/admin/v1/users/{userId}/sessions',
-    ]) {
-      const model =
-        document.paths[path]?.get?.responses['200']?.content['application/json']
-          .schema.properties?.data?.properties?.sessions;
-      expect(Object.keys(model?.items?.properties ?? {}).toSorted()).toEqual([
-        'createdAt',
-        'expiresAt',
-        'id',
-        'ipAddress',
-        'isCurrent',
-        'userAgent',
-      ]);
-      expect(model?.items?.required?.toSorted()).toEqual([
-        'createdAt',
-        'expiresAt',
-        'id',
-        'ipAddress',
-        'isCurrent',
-        'userAgent',
-      ]);
-    }
     expect(
-      document.paths['/api/v1/account/sessions/revoke-others']?.post,
-    ).not.toHaveProperty('requestBody');
-    expect(
-      document.paths['/api/admin/v1/users/{userId}/sessions']?.delete,
-    ).not.toHaveProperty('requestBody');
+      Object.keys(document.paths).filter((path) =>
+        /\/(sessions|devices)(\/|$)/.test(path),
+      ),
+    ).toEqual([]);
     const native = Object.keys(document.paths)
       .filter((path) => path.startsWith('/api/auth/'))
       .toSorted();

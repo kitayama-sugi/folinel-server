@@ -1,0 +1,79 @@
+import 'package:crdt_lf/crdt_lf.dart';
+import 'package:folinel_crdt/folinel_crdt.dart';
+import 'package:test/test.dart';
+
+void main() {
+  CRDTDocument document() => CRDTDocument(documentId: 'owner');
+  test('离线较早保存的想法晚上传，仍显示较晚保存的文字；两种顺序收敛', () {
+    for (final reverse in [false, true]) {
+      final a = document();
+      final b = document();
+      final server = document();
+      for (final doc in [a, b, server]) {
+        libraryHandler(doc);
+        addTearDown(doc.dispose);
+      }
+      final seed = rowEvent(
+        'annotations',
+        ['selection'],
+        {'note': ''},
+        100,
+        create: true,
+      );
+      libraryHandler(a).dispatch(seed);
+      b.importChanges(a.exportChanges());
+      libraryHandler(a)
+          .dispatch(rowEvent('annotations', ['selection'], {'note': 'A'}, 200));
+      libraryHandler(b)
+          .dispatch(rowEvent('annotations', ['selection'], {'note': 'B'}, 300));
+      for (final doc in reverse ? [a, b] : [b, a]) {
+        server.importChanges(doc.exportChanges());
+      }
+      a.importChanges(server.exportChanges());
+      b.importChanges(server.exportChanges());
+      expect(
+        visibleRows(libraryHandler(a).value),
+        visibleRows(libraryHandler(b).value),
+      );
+      expect(visibleRows(libraryHandler(a).value).values.single['note'], 'B');
+    }
+  });
+  test('同主键离线各建一条只保留一条，独立字段修改互不覆盖', () {
+    final a = document();
+    final b = document();
+    addTearDown(a.dispose);
+    addTearDown(b.dispose);
+    libraryHandler(a).dispatch(
+      rowEvent('annotations', ['same'], {'color': 'red'}, 100, create: true),
+    );
+    libraryHandler(b).dispatch(
+      rowEvent('annotations', ['same'], {'note': 'idea'}, 110, create: true),
+    );
+    a.importChanges(b.exportChanges());
+    b.importChanges(a.exportChanges());
+    final rows = visibleRows(libraryHandler(a).value);
+    expect(rows.length, 1);
+    expect(rows.values.single, {'color': 'red', 'note': 'idea'});
+  });
+  test('远端删除不被未上传的编辑复活，快照与剩余变化可重开', () {
+    final a = document();
+    final b = document();
+    final reopened = document();
+    for (final doc in [a, b, reopened]) {
+      libraryHandler(doc);
+      addTearDown(doc.dispose);
+    }
+    libraryHandler(
+      a,
+    ).dispatch(rowEvent('tags', ['tag'], {'name': 'one'}, 100, create: true));
+    b.importChanges(a.exportChanges());
+    libraryHandler(a)
+        .dispatch(rowEvent('tags', ['tag'], {'name': 'offline'}, 300));
+    libraryHandler(b).dispatch(rowEvent('tags', ['tag'], null, 200));
+    a.importChanges(b.exportChanges());
+    expect(visibleRows(libraryHandler(a).value), isEmpty);
+    final snapshot = a.takeSnapshot(pruneHistory: true);
+    reopened.importSnapshot(Snapshot.fromBytes(snapshot.toBytes()));
+    expect(visibleRows(libraryHandler(reopened).value), isEmpty);
+  });
+}

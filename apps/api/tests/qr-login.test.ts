@@ -3,20 +3,15 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { eq, sql } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app';
 import { authHandler } from '../src/auth/config';
-import {
-  bindLoginDevice,
-  createDeviceLoginAttempt,
-} from '../src/auth/login-devices';
 import { initializeSqliteDatabase } from '../src/db/sqlite/migrate';
 import { db } from '../src/db/sqlite/runtime';
 import {
   auditEvent,
   deviceCode,
-  loginDevice,
   membership,
   session,
   user,
@@ -35,7 +30,6 @@ type Actor = {
   id: string;
   token: string;
   sessionId: string;
-  deviceToken: string;
 };
 type RequestCode = {
   deviceCode: string;
@@ -50,19 +44,15 @@ const publicPath = '/api/v1/auth/qr-login';
 const phonePath = '/api/v1/account/qr-login';
 async function install(id: string): Promise<Actor> {
   return store.transaction(async (tx) => {
-    const attempt = createDeviceLoginAttempt();
-    const deviceId = await bindLoginDevice(tx, id, attempt);
     const sessionId = randomUUID(),
       token = randomUUID();
     await tx.insert(session).values({
       id: sessionId,
       token,
       userId: id,
-      deviceId,
       expiresAt: new Date(Date.now() + 3600000),
     });
-    assert.ok(attempt.binding);
-    return { id, sessionId, token, deviceToken: attempt.binding.token };
+    return { id, sessionId, token };
   });
 }
 async function seed(
@@ -145,17 +135,11 @@ async function approve(actor: Actor, code: RequestCode) {
   expect(approved.status).toBe(200);
   expect(await approved.json()).toEqual({ data: { status: 'approved' } });
 }
-function poll(code: RequestCode, deviceToken?: string) {
-  return post(
-    `${publicPath}/poll`,
-    { deviceCode: code.deviceCode },
-    undefined,
-    deviceToken ? { 'x-device-token': deviceToken } : {},
-  );
+function poll(code: RequestCode) {
+  return post(`${publicPath}/poll`, { deviceCode: code.deviceCode }, undefined);
 }
 async function rows() {
   return store.transaction(async (tx) => ({
-    devices: await tx.select().from(loginDevice),
     sessions: await tx.select().from(session),
     codes: await tx.select().from(deviceCode),
     audits: await tx.select().from(auditEvent),
@@ -205,14 +189,11 @@ describe('手机扫码授权与桌面独立会话', () => {
           expiresIn: expect.any(Number),
         },
       });
-      const deviceToken = response.headers.get('set-device-token');
-      expect(deviceToken).toMatch(/^DEV-[a-f0-9]{64}$/);
-      expect(deviceToken).not.toBe(actor.deviceToken);
+      expect(response.headers.has('set-device-token')).toBe(false);
       expect(response.headers.get('cache-control')).toBe('no-store');
       expect(response.headers.get('set-cookie')).toBeNull();
       const state = await rows();
       expect(state.codes).toHaveLength(0);
-      expect(state.devices).toHaveLength(2);
       expect(state.sessions).toHaveLength(2);
       expect(state.sessions.some((entry) => entry.token === actor.token)).toBe(
         true,
@@ -221,7 +202,6 @@ describe('手机扫码授权与桌面独立会话', () => {
         state.sessions.find((entry) => entry.token === body.data.token)?.userId,
       ).toBe(actor.id);
       expect(state.audits.map((entry) => entry.eventType).sort()).toEqual([
-        'session.device_logged_in',
         'session.qr_approved',
         'session.qr_logged_in',
       ]);
@@ -231,21 +211,20 @@ describe('手机扫码授权与桌面独立会话', () => {
         body.data.token,
         code.deviceCode,
         code.userCode,
-        deviceToken,
       ]) {
         assert.ok(secret);
         expect(projected).not.toContain(secret);
       }
       await error(await poll(code), 404, 'QR_LOGIN_INVALID');
       const business = await app.handle(
-        new Request('http://localhost/api/v1/account/devices', {
+        new Request('http://localhost/api/v1/account/memberships', {
           headers: { authorization: `Bearer ${body.data.token}` },
         }),
       );
       expect(business.status).toBe(200);
       expect(
-        ((await business.json()) as { data: { devices: unknown[] } }).data
-          .devices,
+        ((await business.json()) as { data: { memberships: unknown[] } }).data
+          .memberships,
       ).toHaveLength(2);
     },
   );
@@ -378,44 +357,39 @@ describe('手机认证和授权失效', () => {
       }
     },
   );
-  it.each([
-    'unbound',
-    'expired',
-    'banned',
-    'unverified',
-    'impersonated',
-  ] as const)('%s 手机不能查看请求', async (kind) => {
-    const actor = await seed(),
-      code = await create();
-    await store.transaction(async (tx) => {
-      if (kind === 'unbound') await tx.update(session).set({ deviceId: null });
-      if (kind === 'expired')
-        await tx.update(session).set({ expiresAt: new Date(Date.now() - 1) });
-      if (kind === 'banned') await tx.update(user).set({ banned: true });
-      if (kind === 'unverified')
-        await tx.update(user).set({ emailVerified: false });
-      if (kind === 'impersonated')
-        await tx.update(session).set({ impersonatedBy: actor.id });
-    });
-    const status = ['unbound', 'expired'].includes(kind) ? 401 : 403;
-    await error(
-      await post(`${phonePath}/review`, { userCode: code.userCode }, actor),
-      status,
-      status === 401
-        ? 'UNAUTHORIZED'
-        : kind === 'unverified'
-          ? 'EMAIL_NOT_VERIFIED'
-          : 'FORBIDDEN',
-    );
-    expect((await rows()).codes[0]?.userId).toBeNull();
-  });
+  it.each(['expired', 'banned', 'unverified', 'impersonated'] as const)(
+    '%s 手机不能查看请求',
+    async (kind) => {
+      const actor = await seed(),
+        code = await create();
+      await store.transaction(async (tx) => {
+        if (kind === 'expired')
+          await tx.update(session).set({ expiresAt: new Date(Date.now() - 1) });
+        if (kind === 'banned') await tx.update(user).set({ banned: true });
+        if (kind === 'unverified')
+          await tx.update(user).set({ emailVerified: false });
+        if (kind === 'impersonated')
+          await tx.update(session).set({ impersonatedBy: actor.id });
+      });
+      const status = kind === 'expired' ? 401 : 403;
+      await error(
+        await post(`${phonePath}/review`, { userCode: code.userCode }, actor),
+        status,
+        status === 401
+          ? 'UNAUTHORIZED'
+          : kind === 'unverified'
+            ? 'EMAIL_NOT_VERIFIED'
+            : 'FORBIDDEN',
+      );
+      expect((await rows()).codes[0]?.userId).toBeNull();
+    },
+  );
   it.each([
     'revoked',
     'expired',
     'banned',
     'unverified',
     'impersonated',
-    'unbound',
   ] as const)('批准后手机 %s，桌面不能领取', async (kind) => {
     const actor = await seed(),
       code = await create();
@@ -429,7 +403,6 @@ describe('手机认证和授权失效', () => {
         await tx.update(user).set({ emailVerified: false });
       if (kind === 'impersonated')
         await tx.update(session).set({ impersonatedBy: actor.id });
-      if (kind === 'unbound') await tx.update(session).set({ deviceId: null });
     });
     await error(
       await poll(code),
@@ -438,7 +411,6 @@ describe('手机认证和授权失效', () => {
     );
     const state = await rows();
     expect(state.codes).toHaveLength(0);
-    expect(state.devices).toHaveLength(1);
     expect(state.sessions.length).toBeLessThanOrEqual(1);
   });
   it('过期请求不能查看或领取；清理后重放为不存在', async () => {
@@ -457,36 +429,32 @@ describe('手机认证和授权失效', () => {
   });
 });
 
-describe('设备额度、复用和事务回滚', () => {
-  it('Free 满两台拒绝第三台，释放名额后同一码可重试', async () => {
+describe('独立基础会话和事务回滚', () => {
+  it('Free 已有两条会话仍能扫码登录，旧会话保持有效', async () => {
     const actor = await seed(),
       desktop = await install(actor.id),
       code = await create();
     await approve(actor, code);
-    const before = await rows();
-    await error(await poll(code), 409, 'DEVICE_LIMIT_REACHED');
-    expect(await rows()).toEqual(before);
-    await store.transaction((tx) =>
-      tx.delete(session).where(eq(session.id, desktop.sessionId)),
-    );
     expect((await poll(code)).status).toBe(200);
-    expect((await rows()).sessions).toHaveLength(2);
+    expect((await rows()).sessions).toHaveLength(3);
+    expect(
+      (await rows()).sessions.some((s) => s.id === desktop.sessionId),
+    ).toBe(true);
   });
-  it('满额时复用桌面凭据只替换桌面会话，手机保持原会话', async () => {
+  it('新桌面登录不替换其他基础会话，手机保持原会话', async () => {
     const actor = await seed(),
       desktop = await install(actor.id),
       code = await create();
     await approve(actor, code);
-    const response = await poll(code, desktop.deviceToken);
+    const response = await poll(code);
     expect(response.status).toBe(200);
-    expect(response.headers.get('set-device-token')).toBe(desktop.deviceToken);
+    expect(response.headers.has('set-device-token')).toBe(false);
     const state = await rows();
-    expect(state.devices).toHaveLength(2);
-    expect(state.sessions).toHaveLength(2);
+    expect(state.sessions).toHaveLength(3);
     expect(state.sessions.some((s) => s.id === actor.sessionId)).toBe(true);
-    expect(state.sessions.some((s) => s.id === desktop.sessionId)).toBe(false);
+    expect(state.sessions.some((s) => s.id === desktop.sessionId)).toBe(true);
   });
-  it('Pro 允许第三台；到期后恢复免费额度', async () => {
+  it('Pro 到期不撤销手机授权或已有基础会话', async () => {
     const actor = await seed('user', true);
     await install(actor.id);
     const code = await create();
@@ -499,11 +467,10 @@ describe('设备额度、复用和事务回滚', () => {
       tx.update(membership).set({ expiresAt: new Date(Date.now() - 1) }),
     );
     const response = await poll(next);
-    // 旧手机不在最近两台：在领取时撤销授权，不能借扫码绕过到期清退。
-    await error(response, 403, 'QR_LOGIN_APPROVAL_INVALID');
-    expect((await rows()).sessions).toHaveLength(2);
+    expect(response.status).toBe(200);
+    expect((await rows()).sessions).toHaveLength(4);
   });
-  it('同一剩余名额的两个授权请求竞争，最多一个成功', async () => {
+  it('两个独立授权请求可并发领取，各消费一次', async () => {
     const actor = await seed(),
       first = await create(),
       second = await create();
@@ -513,28 +480,28 @@ describe('设备额度、复用和事务回滚', () => {
       (await Promise.all([poll(first), poll(second)]))
         .map((r) => r.status)
         .sort(),
-    ).toEqual([200, 409]);
-    expect((await rows()).sessions).toHaveLength(2);
-    expect((await rows()).codes).toHaveLength(1);
+    ).toEqual([200, 200]);
+    expect((await rows()).sessions).toHaveLength(3);
+    expect((await rows()).codes).toHaveLength(0);
   });
-  it('不能使用另一个账号的安装凭据，也不能把授权手机当作桌面替换', async () => {
+  it('旧设备请求头不能选择另一个账号或替换授权手机', async () => {
     const actor = await seed(),
       other = await seed(),
       code = await create();
     await approve(actor, code);
-    const before = await rows();
-    await error(
-      await poll(code, other.deviceToken),
-      403,
-      'DEVICE_CREDENTIAL_INVALID',
+    const response = await post(
+      `${publicPath}/poll`,
+      { deviceCode: code.deviceCode },
+      undefined,
+      { 'x-device-token': other.id },
     );
-    expect(await rows()).toEqual(before);
-    await error(
-      await poll(code, actor.deviceToken),
-      403,
-      'QR_LOGIN_APPROVAL_INVALID',
-    );
-    expect(await rows()).toEqual(before);
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { data: { token: string } };
+    const state = await rows();
+    expect(
+      state.sessions.find((s) => s.token === body.data.token)?.userId,
+    ).toBe(actor.id);
+    expect(state.sessions.some((s) => s.id === actor.sessionId)).toBe(true);
   });
   it.each(['session', 'audit', 'commit'] as const)(
     '%s 保存失败不发布凭据，码／设备／会话／审计完整回滚',
@@ -607,8 +574,7 @@ describe('输入、原生绕过与资源边界', () => {
         : await post(`/api/auth${path}`, {});
     await error(response, 404, 'NOT_FOUND');
   });
-  it('非法码或设备凭据返回脱敏错误，不创建会话', async () => {
-    const code = await create();
+  it('非法码返回脱敏错误，不创建会话', async () => {
     await error(
       await post(`${publicPath}/poll`, { deviceCode: 'invalid' }),
       422,
@@ -619,7 +585,6 @@ describe('输入、原生绕过与资源边界', () => {
       422,
       'INVALID_REQUEST',
     );
-    await error(await poll(code, 'invalid'), 422, 'INVALID_REQUEST');
     expect((await rows()).sessions).toEqual([]);
   });
   it('二维码中的公开 userCode 不能替代桌面秘密领取', async () => {
@@ -719,21 +684,6 @@ describe('请求途中失效与真实退出入口', () => {
     expect((await post('/api/auth/sign-out', {}, actor)).status).toBe(200);
     await error(await poll(code), 404, 'QR_LOGIN_INVALID');
     expect((await rows()).sessions).toEqual([]);
-  });
-  it('手机通过本人设备退出后，已批准请求不可领取', async () => {
-    const actor = await seed(),
-      code = await create();
-    await approve(actor, code);
-    const deviceId = (await rows()).sessions[0]?.deviceId;
-    assert.ok(deviceId);
-    const response = await app.handle(
-      new Request(`http://localhost/api/v1/account/devices/${deviceId}`, {
-        method: 'DELETE',
-        headers: { authorization: `Bearer ${actor.token}` },
-      }),
-    );
-    expect(response.status).toBe(200);
-    await error(await poll(code), 404, 'QR_LOGIN_INVALID');
   });
   it('损坏 JSON 返回 400，未知字段不能改变批准主体', async () => {
     const response = await app.handle(

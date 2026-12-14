@@ -4,18 +4,8 @@ import { APIError } from 'better-auth/api';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/libsql';
 import { z } from 'zod';
-import type { Database } from '../db/sqlite/runtime';
 import { db } from '../db/sqlite/runtime';
 import * as schema from '../db/sqlite/schema';
-import {
-  assertDeviceLoginSaved,
-  bindLoginDevice,
-  createDeviceLoginAttempt,
-  type DeviceLoginAttempt,
-  DeviceLoginError,
-  enforceDevicePolicy,
-  recordDeviceLogin,
-} from './login-devices';
 import { createAuthOptions } from './options';
 import { createTransactionSessionReader } from './session-reader';
 
@@ -24,48 +14,12 @@ export {
   EMAIL_OTP_EXPIRES_IN_SECONDS,
 } from './options';
 
-// 发布源码已核验：规范化 options 会被复制，但原数据库 adapter 身份保持不变。
-// 每个事务认证实例独有的服务端状态，不读取请求正文或客户端声明的角色。
-const deviceLoginBindings = new WeakMap<
-  object,
-  {
-    database: import('../db/sqlite/client').SqliteTransaction;
-    attempt: DeviceLoginAttempt;
-  }
->();
-
 export const auth = betterAuth(
   createAuthOptions({
     database: drizzleAdapter(drizzle.mock({ schema }), {
       provider: 'sqlite',
       schema,
     }),
-    beforeSessionCreate: async (record, context) => {
-      if (context?.request) context.setHeader('cache-control', 'no-store');
-      const adapter = context?.context.options.database;
-      const binding =
-        adapter &&
-        (typeof adapter === 'object' || typeof adapter === 'function')
-          ? deviceLoginBindings.get(adapter)
-          : undefined;
-      if (binding)
-        return {
-          data: {
-            ...record,
-            deviceId: await bindLoginDevice(
-              binding.database,
-              record.userId,
-              binding.attempt,
-            ),
-          },
-        };
-      // 受控 server-only 调用可产生存量测试／内部会话，但无绑定不能过公开认证检查。
-      if (context?.request)
-        throw new APIError('FORBIDDEN', {
-          code: 'DEVICE_BINDING_REQUIRED',
-          message: '请使用项目的设备绑定登录入口。',
-        });
-    },
   }),
 );
 
@@ -78,16 +32,10 @@ export function createTransactionAuth(
   options: {
     readOnlySession?: boolean;
     disableVerificationCleanup?: boolean;
-    deviceLogin?: DeviceLoginAttempt;
   } = {},
 ) {
   const currentOptions: BetterAuthOptions = auth.options;
   const adapter = drizzleAdapter(database, { provider: 'sqlite', schema });
-  if (options.deviceLogin)
-    deviceLoginBindings.set(adapter, {
-      database,
-      attempt: options.deviceLogin,
-    });
   // 调用方先开启事务；认证库的读写复用同一连接，异常不进入库日志。
   return betterAuth({
     ...auth.options,
@@ -114,26 +62,6 @@ export function createTransactionAuth(
 }
 
 export const authOpenApiSchema = await auth.api.generateOpenAPISchema();
-
-export async function enforceSessionDevicePolicy(
-  headers: Headers,
-  database: Database = db,
-) {
-  return database.transaction(async (transaction) => {
-    const current = await readTransactionSession(transaction, headers);
-    if (!current) return { checked: false, valid: false };
-    // SQLite 的共享事务队列已串行化写入；同一事务无需重复读取用户和会话。
-    // 设备清退仍在本事务执行，并在结束时复核会话是否到期或被清退。
-    const result = await enforceDevicePolicy(transaction, current.user.id);
-    return {
-      checked: true,
-      valid:
-        !result.removed.has(current.session.id) &&
-        Boolean(current.session.deviceId) &&
-        current.session.expiresAt.getTime() > Date.now(),
-    };
-  });
-}
 
 const allowedAuthRoutes = new Set([
   'POST /sign-in/email',
@@ -171,21 +99,10 @@ async function runNativeAuthHandler(
   if (response.status >= 400) {
     response.headers.delete('set-cookie');
     response.headers.delete('set-auth-token');
-    response.headers.delete('set-device-token');
   }
   return response;
 }
 async function handlePasswordSignIn(request: Request): Promise<Response> {
-  let attempt: DeviceLoginAttempt;
-  try {
-    attempt = createDeviceLoginAttempt(request.headers.get('x-device-token'));
-  } catch (error) {
-    if (!(error instanceof DeviceLoginError)) throw error;
-    return Response.json(
-      { error: error.body },
-      { status: 422, headers: { 'cache-control': 'no-store' } },
-    );
-  }
   let body: unknown;
   try {
     body =
@@ -202,7 +119,7 @@ async function handlePasswordSignIn(request: Request): Promise<Response> {
     );
   }
   const parsed = passwordSignInInput.safeParse(body);
-  // 1.7.18 原生支持 JSON／表单；无效参数仍交给原 handler，创建前 hook 不容许未绑定会话。
+  // 1.7.18 原生支持 JSON／表单；无效参数仍交给原 handler。
   if (!parsed.success)
     return db.transaction((transaction) =>
       runNativeAuthHandler(createTransactionAuth(transaction).handler, request),
@@ -215,29 +132,12 @@ async function handlePasswordSignIn(request: Request): Promise<Response> {
         .from(schema.user)
         .where(eq(schema.user.email, parsed.data.email.toLowerCase()))
         .limit(1);
-      const scoped = createTransactionAuth(transaction, {
-        deviceLogin: attempt,
-      });
+      const scoped = createTransactionAuth(transaction);
       const response = await runNativeAuthHandler(scoped.handler, request);
       response.headers.set('cache-control', 'no-store');
       if (response.status >= 400) {
         response.headers.delete('set-cookie');
         response.headers.delete('set-auth-token');
-        response.headers.delete('set-device-token');
-        const failure = await response
-          .clone()
-          .json()
-          .catch(() => null);
-        if (
-          attempt.limitRejected &&
-          !attempt.binding &&
-          response.status === 409 &&
-          failure &&
-          typeof failure === 'object' &&
-          'code' in failure &&
-          failure.code === 'DEVICE_LIMIT_REACHED'
-        )
-          return response;
         throw new SignInRejected(response);
       }
       const result = passwordSignInResult.safeParse(
@@ -259,31 +159,11 @@ async function handlePasswordSignIn(request: Request): Promise<Response> {
         current.session.token !== result.data.token
       )
         throw new Error('密码登录主体与事务锁或已保存会话不符。');
-      await recordDeviceLogin(transaction, attempt);
-      await assertDeviceLoginSaved(transaction, attempt, current.session.id);
-      if (!attempt.binding) throw new Error('密码登录缺少设备凭据。');
-      response.headers.set('set-device-token', attempt.binding.token);
-      const exposed = new Set(
-        (response.headers.get('access-control-expose-headers') ?? '')
-          .split(',')
-          .map((field) => field.trim())
-          .filter(Boolean),
-      );
-      exposed.add('set-device-token');
-      response.headers.set(
-        'access-control-expose-headers',
-        [...exposed].join(', '),
-      );
       // 保留库原响应；数据库确认提交前，不把 Cookie／Bearer 交给客户端。
       return response;
     });
   } catch (error) {
     if (error instanceof SignInRejected) return error.response;
-    if (error instanceof DeviceLoginError)
-      return Response.json(error.body, {
-        status: error.statusCode,
-        headers: { 'cache-control': 'no-store' },
-      });
     throw error;
   }
 }
@@ -302,8 +182,6 @@ export const authHandler: typeof auth.handler = async (request) => {
   }
 
   if (route === 'POST /sign-in/email') return handlePasswordSignIn(request);
-  if (route === 'GET /get-session')
-    await enforceSessionDevicePolicy(request.headers);
   return db.transaction((transaction) =>
     runNativeAuthHandler(createTransactionAuth(transaction).handler, request),
   );

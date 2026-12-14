@@ -10,7 +10,6 @@ import {
   type UserDetail,
   type UserPage,
   type Memberships,
-  type Session,
 } from "@/lib/models"
 import { Button } from "./ui/button"
 import {
@@ -39,7 +38,7 @@ export function UsersPage({ profile }: { profile: AdminProfile }) {
     <>
       <PageHeading
         title="用户管理"
-        description="查看账号状态，管理访问权限与登录会话。"
+        description="查看账号状态，管理访问权限。"
         action={
           <Button
             variant="outline"
@@ -251,12 +250,6 @@ function UserDialog({
     target.id !== profile.id &&
     target.role !== "super_admin" &&
     (profile.role === "super_admin" || target.role === "user")
-  const sessions = useQuery({
-    queryKey: ["sessions", user.id],
-    queryFn: ({ signal }) =>
-      api<{ sessions: Session[] }>(`${base}/sessions`, { signal }),
-    enabled: canManage,
-  })
   function refresh() {
     void client.invalidateQueries()
   }
@@ -320,16 +313,13 @@ function UserDialog({
             />
             {membership.data && !membership.error && (
               <>
-                <p className="membership-current">
-                  当前方案：{effectivePlan} ·{" "}
-                  {effectivePlan === "Free" ? "最多两台设备" : "设备不限"}
-                </p>
+                <p className="membership-current">当前方案：{effectivePlan}</p>
                 <div className="membership-grid">
                   {membership.data.memberships.map((item) => (
                     <div key={item.plan}>
                       <strong>{planNames[item.plan]}</strong>
                       <Badge tone={item.active ? "positive" : "neutral"}>
-                        {item.active ? "有效 · 设备不限" : "未生效"}
+                        {item.active ? "有效" : "未生效"}
                       </Badge>
                       <span>
                         {item.expiresAt
@@ -344,71 +334,6 @@ function UserDialog({
           </section>
           {canManage && (
             <>
-              <section className="detail-section">
-                <div className="section-heading">
-                  <h3>登录会话</h3>
-                  {!!sessions.data?.sessions.length && (
-                    <Button
-                      variant="outline"
-                      onClick={() =>
-                        setAction({
-                          title: "退出全部会话",
-                          description: `将撤销 ${user.email} 的全部登录会话。用户可以重新登录。`,
-                          label: "确认退出全部",
-                          danger: true,
-                          run: () =>
-                            api(`${base}/sessions`, { method: "DELETE" }),
-                        })
-                      }
-                    >
-                      全部退出
-                    </Button>
-                  )}
-                </div>
-                <QueryState
-                  pending={sessions.isPending}
-                  error={sessions.error}
-                  retry={sessions.refetch}
-                  empty={sessions.data?.sessions.length === 0}
-                />
-                {sessions.data &&
-                  !sessions.error &&
-                  sessions.data.sessions.map((session) => (
-                    <div className="session-row" key={session.id}>
-                      <div>
-                        <strong>
-                          {session.userAgent || "未提供客户端信息"}
-                        </strong>
-                        <span>
-                          {session.ipAddress || "IP 未提供"} ·{" "}
-                          {dateTime(session.createdAt)} 登录
-                        </span>
-                        <span>到期：{dateTime(session.expiresAt)}</span>
-                      </div>
-                      <Button
-                        variant="outline"
-                        onClick={() =>
-                          setAction({
-                            title: "撤销登录会话",
-                            description: `使 ${user.email} 的此条会话立即失效。`,
-                            label: "确认撤销",
-                            danger: true,
-                            run: () =>
-                              api(
-                                `${base}/sessions/${encodeURIComponent(session.id)}`,
-                                { method: "DELETE" }
-                              ),
-                          })
-                        }
-                      >
-                        撤销
-                      </Button>
-                    </div>
-                  ))}
-                <p className="page-note">
-                  客户端信息仅为登录线索，会话数不代表设备数或当前在线数。
-                </p>
-              </section>
               <div className="detail-actions">
                 {profile.role === "super_admin" && (
                   <Button

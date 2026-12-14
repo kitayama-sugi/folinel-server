@@ -3,11 +3,6 @@ import { z } from 'zod';
 import { trackEmailDelivery } from '../email/delivery-context';
 import { sendRegistrationCode } from '../email/smtp';
 import {
-  createDeviceLoginAttempt,
-  type DeviceLoginAttempt,
-  DeviceLoginError,
-} from './device-policy';
-import {
   EMAIL_OTP_ALLOWED_ATTEMPTS,
   EMAIL_OTP_EXPIRES_IN_SECONDS,
 } from './options';
@@ -37,16 +32,10 @@ interface RegistrationTransaction {
   ): Promise<{ providerId: string; password: string | null }[]>;
   hasOtherSessions(userId: string, sessionId: string): Promise<boolean>;
   recordRegistration(userId: string): Promise<void>;
-  recordDeviceLogin(attempt: DeviceLoginAttempt): Promise<void>;
-  assertDeviceLoginSaved(
-    attempt: DeviceLoginAttempt,
-    sessionId: string,
-  ): Promise<void>;
 }
 export interface RegistrationStorage {
   transaction<T>(
     email: string,
-    deviceLogin: DeviceLoginAttempt | null,
     work: (transaction: RegistrationTransaction) => Promise<T>,
   ): Promise<T>;
 }
@@ -56,7 +45,6 @@ const verificationInput = z.object({
   email: emailInput,
   password: z.string().min(8).max(128),
   otp: z.string().regex(/^[0-9]{6}$/),
-  deviceToken: z.string().optional(),
 });
 const signedInput = z.object({
   token: z.string().min(1).max(1024),
@@ -88,10 +76,8 @@ export type RegistrationFailureStatus =
   | 'expired'
   | 'limited'
   | 'delivery_failed';
-// 仅确认阶段使用；发码不读取设备秘密或占用名额。
-type RegistrationDeviceFailureStatus = 'device_credential' | 'device_limit';
 export type RegistrationFailure = {
-  status: RegistrationFailureStatus | RegistrationDeviceFailureStatus;
+  status: RegistrationFailureStatus;
   retryAfter?: number;
 };
 type CodeResult =
@@ -101,7 +87,6 @@ type VerificationResult =
   | {
       status: 'registered';
       data: { token: string; user: z.infer<typeof signedInput>['user'] };
-      deviceToken: string;
     }
   | RegistrationFailure;
 class RegistrationRejected extends Error {
@@ -135,15 +120,6 @@ async function consume(limiter: RateLimiterMemory, email: string) {
   }
 }
 function rejected(error: unknown): RegistrationFailure {
-  if (error instanceof DeviceLoginError)
-    return {
-      status:
-        error.reason === 'invalid'
-          ? 'invalid'
-          : error.reason === 'credential'
-            ? 'device_credential'
-            : 'device_limit',
-    };
   if (error instanceof RegistrationRejected)
     return {
       status: error.status,
@@ -165,7 +141,6 @@ async function requestRegistrationCode(
     await consume(registrationCodeLimiter, email);
     return await database.transaction(
       email,
-      null,
       async (transaction): Promise<CodeResult> => {
         assertEligible(await transaction.readUser());
         await checkDomain(transaction);
@@ -231,18 +206,16 @@ async function requestRegistrationCode(
 }
 
 async function verifyRegistration(
-  input: { email: string; otp: string; password: string; deviceToken?: string },
+  input: { email: string; otp: string; password: string },
   database: RegistrationStorage,
 ): Promise<VerificationResult> {
   const parsed = verificationInput.safeParse(input);
   if (!parsed.success) return { status: 'invalid' };
   const { email, otp, password } = parsed.data;
   try {
-    const deviceLogin = createDeviceLoginAttempt(parsed.data.deviceToken);
     await consume(registrationConfirmLimiter, email);
     return await database.transaction(
       email,
-      deviceLogin,
       async (transaction): Promise<VerificationResult> => {
         const existing = await transaction.readUser();
         assertEligible(existing);
@@ -302,7 +275,6 @@ async function verifyRegistration(
           }
         })();
         if (!outcome.ok) {
-          if (outcome.error instanceof DeviceLoginError) throw outcome.error;
           const after = await transaction.readUser();
           if (JSON.stringify(after) !== JSON.stringify(existing))
             throw new Error('失败的验证码改变了注册账号。');
@@ -396,23 +368,16 @@ async function verifyRegistration(
           throw new RegistrationRejected('expired');
         await checkDomain(transaction);
         await transaction.recordRegistration(signed.user.id);
-        await transaction.recordDeviceLogin(deviceLogin);
-        await transaction.assertDeviceLoginSaved(
-          deviceLogin,
-          current.session.id,
-        );
         await checkDomain(transaction);
-        // 新增设备保存／审计／复核之后仍须有未过期的邮箱证明，不能发布迟到的成功。
+        // 审计／复核之后仍须有未过期的邮箱证明，不能发布迟到的成功。
         if (observation.record.expiresAt.getTime() <= Date.now())
           throw new RegistrationRejected('expired');
         if (current.session.expiresAt.getTime() <= Date.now())
           throw new Error('注册会话已超过有效期。');
-        if (!deviceLogin.binding) throw new Error('注册登录缺少设备凭据。');
         // 返回库产生的签名 Bearer，而非另造 token；数据库提交后才交给客户端。
         return {
           status: 'registered',
           data: { token: bearer, user: signed.user },
-          deviceToken: deviceLogin.binding.token,
         };
       },
     );
@@ -429,7 +394,6 @@ export function createRegistrationWorkflow(storage: RegistrationStorage) {
       email: string;
       otp: string;
       password: string;
-      deviceToken?: string;
     }) => verifyRegistration(input, storage),
   };
 }

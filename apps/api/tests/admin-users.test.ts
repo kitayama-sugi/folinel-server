@@ -646,9 +646,6 @@ describe('管理用户分页／精确匹配与权限范围', () => {
     expect(transaction.connect).not.toHaveBeenCalled();
   });
 });
-vi.mock('../src/plugins/device-access', () => ({
-  checkDeviceRequest: vi.fn().mockResolvedValue(undefined),
-}));
 
 vi.mock('../src/db/sqlite/runtime', async () => ({
   db: (await import('./helpers/sqlite-driver')).database,

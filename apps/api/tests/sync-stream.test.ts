@@ -7,9 +7,6 @@ import {
   type SyncNotificationStreamHub,
 } from '../src/routes/sync-notifications/stream-hub';
 
-vi.mock('../src/plugins/device-access', () => ({
-  checkDeviceRequest: vi.fn().mockResolvedValue(undefined),
-}));
 const endpoint = '/api/v1/account/sync-notifications/stream';
 let hub: SyncNotificationStreamHub;
 let app: ReturnType<typeof createApp>;

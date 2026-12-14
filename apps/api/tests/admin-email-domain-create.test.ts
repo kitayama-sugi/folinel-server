@@ -309,9 +309,6 @@ describe('超级管理员新增禁用邮箱域名', () => {
     },
   );
 });
-vi.mock('../src/plugins/device-access', () => ({
-  checkDeviceRequest: vi.fn().mockResolvedValue(undefined),
-}));
 
 vi.mock('../src/db/sqlite/runtime', async () => ({
   db: (await import('./helpers/sqlite-driver')).database,

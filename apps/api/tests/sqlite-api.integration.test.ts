@@ -8,12 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app';
 import { initializeSuperAdmin } from '../src/auth/bootstrap-super-admin';
 import { authHandler, createTransactionAuth } from '../src/auth/config';
-import { createDeviceLoginAttempt } from '../src/auth/device-policy';
 import { initializeSqliteDatabase } from '../src/db/sqlite/migrate';
 import { db } from '../src/db/sqlite/runtime';
 import * as tables from '../src/db/sqlite/schema';
 import { openSqliteStore } from '../src/db/sqlite/store';
 import * as smtp from '../src/email/smtp';
+import { syncDatabaseName } from '../src/routes/library/database-name';
 import { codeCreationLimiter } from '../src/routes/memberships/access';
 import { SYNC_NOTIFICATION_MAX_VERSION } from '../src/routes/sync-notifications/service';
 import { createSyncNotificationStreamHub } from '../src/routes/sync-notifications/stream-hub';
@@ -33,7 +33,6 @@ type Actor = {
   id: string;
   email: string;
   token: string;
-  deviceToken: string;
   sessionId: string;
 };
 const actors: Actor[] = [];
@@ -64,8 +63,7 @@ async function seed(
         expiresAt:
           options.plan === 'lifetime' ? null : new Date(Date.now() + 86400000),
       });
-    const attempt = createDeviceLoginAttempt();
-    const scoped = createTransactionAuth(tx, { deviceLogin: attempt });
+    const scoped = createTransactionAuth(tx);
     const signed = await scoped.api.signInEmail({
       body: { email, password },
       returnHeaders: true,
@@ -83,7 +81,6 @@ async function seed(
       id: user.id,
       email,
       token,
-      deviceToken: required(attempt.binding).token,
       sessionId: required(current).session.id,
     };
   });
@@ -121,8 +118,6 @@ async function json(response: Response, status = 200) {
       }[];
       total: number;
       codes: { id: string; code: string }[];
-      devices: { id: string; isCurrent: boolean }[];
-      sessions: { id: string }[];
       users: { id: string }[];
       version: string;
       changedAt: string | null;
@@ -134,18 +129,11 @@ async function json(response: Response, status = 200) {
   expect(response.status).toBe(status);
   return value;
 }
-async function login(
-  actor: Actor,
-  supplied: string | undefined = actor.deviceToken,
-  suppliedPassword = password,
-) {
-  return request(
-    '/api/auth/sign-in/email',
-    undefined,
-    'POST',
-    { email: actor.email, password: suppliedPassword },
-    supplied ? { 'x-device-token': supplied } : {},
-  );
+async function login(actor: Actor, suppliedPassword = password) {
+  return request('/api/auth/sign-in/email', undefined, 'POST', {
+    email: actor.email,
+    password: suppliedPassword,
+  });
 }
 async function code(superAdmin: Actor, plan: 'pro' = 'pro') {
   await codeCreationLimiter.delete(superAdmin.id);
@@ -167,7 +155,6 @@ async function rows(
     | 'membership'
     | 'audit_event'
     | 'redemption_code'
-    | 'login_device'
     | 'sync_notification_state',
 ) {
   return store.transaction((tx) =>
@@ -198,9 +185,9 @@ afterEach(async () => {
 });
 
 describe('SQLite 全量 HTTP：认证、账户与权限', () => {
-  const tursoAccess = '/api/v1/account/library/turso-access';
+  const tursoAccess = '/api/v1/account/library/crdt-access';
   const ownerHeader = 'x-folinel-sync-owner';
-  it('Turso 选库只返回当前绑定 Bearer 的账号，忽略外部选库头和 Cookie', async () => {
+  it('CRDT 选库只返回当前 Bearer 的账号，忽略外部选库头和 Cookie', async () => {
     const owner = await seed();
     const other = await seed('admin');
     for (const actor of [owner, other]) {
@@ -208,9 +195,11 @@ describe('SQLite 全量 HTTP：认证、账户与权限', () => {
         [ownerHeader]: actor === owner ? other.id : owner.id,
       });
       expect(response.status).toBe(200);
-      expect(response.headers.get(ownerHeader)).toBe(actor.id);
+      expect(response.headers.get(ownerHeader)).toBeNull();
       expect(response.headers.get('cache-control')).toBe('no-store');
-      expect(await response.json()).toEqual({ data: { ownerId: actor.id } });
+      expect(await response.json()).toEqual({
+        data: { ownerId: actor.id, libraryId: syncDatabaseName(actor.id) },
+      });
     }
     const signed = await login(other);
     const cookie = signed.headers
@@ -242,13 +231,13 @@ describe('SQLite 全量 HTTP：认证、账户与权限', () => {
     expect(revoked.headers.get(ownerHeader)).toBeNull();
     expect((await request(tursoAccess, activeOther)).status).toBe(200);
   });
-  it('Turso 拒绝停用账号及未绑定会话，失败时不返回选库头', async () => {
+  it('CRDT 拒绝停用账号及过期会话，失败时不返回选库头', async () => {
     const banned = await seed('user', { banned: true });
     const unbound = await seed();
     await store.transaction((tx) =>
       tx
         .update(tables.session)
-        .set({ deviceId: null })
+        .set({ expiresAt: new Date(Date.now() - 1000) })
         .where(eq(tables.session.id, unbound.sessionId)),
     );
     for (const [actor, status] of [
@@ -268,15 +257,15 @@ describe('SQLite 全量 HTTP：认证、账户与权限', () => {
       const signed = await login(actor);
       const payload = await json(signed);
       const token = required(signed.headers.get('set-auth-token'));
-      expect(signed.headers.get('set-device-token')).toBe(actor.deviceToken);
+      expect(signed.headers.has('set-device-token')).toBe(false);
       expect(payload.user.id).toBe(actor.id);
       const current = { ...actor, token };
       expect(
         (await json(await request('/api/auth/get-session', current))).user.id,
       ).toBe(actor.id);
       expect(
-        await (await request('/api/auth/get-session', actor)).json(),
-      ).toBeNull();
+        (await json(await request('/api/auth/get-session', actor))).user.id,
+      ).toBe(actor.id);
       await json(await request('/api/auth/sign-out', current, 'POST', {}));
       expect(
         await (await request('/api/auth/get-session', current)).json(),
@@ -286,184 +275,16 @@ describe('SQLite 全量 HTTP：认证、账户与权限', () => {
   it('密码错误不建会话，秘密不进入错误响应', async () => {
     const actor = await seed();
     const before = await rows('session');
-    const response = await login(actor, actor.deviceToken, 'wrong-secret');
+    const response = await login(actor, 'wrong-secret');
     expect(response.status).toBe(401);
     expect(response.headers.get('set-auth-token')).toBeNull();
     expect(await rows('session')).toEqual(before);
   });
   it.each(['user', 'admin', 'super_admin'] as const)(
-    '%s 免费允许第二台，拒绝第三台及他人设备秘密',
-    async (role) => {
-      const actor = await seed(role);
-      const other = await seed();
-      const second = await login(actor, '');
-      await json(second);
-      const secondToken = required(second.headers.get('set-auth-token'));
-      const before = await rows('session');
-      const rejected = await login(actor, '');
-      expect(rejected.status).toBe(409);
-      expect(await rejected.json()).toEqual({
-        code: 'DEVICE_LIMIT_REACHED',
-        message: '当前账号最多同时登录 2 台设备，请先退出已有设备。',
-      });
-      for (const header of ['set-auth-token', 'set-device-token', 'set-cookie'])
-        expect(rejected.headers.get(header)).toBeNull();
-      expect((await login(actor, other.deviceToken)).status).toBe(403);
-      expect(await rows('session')).toEqual(before);
-      for (const current of [actor, { ...actor, token: secondToken }]) {
-        expect(
-          (await json(await request('/api/v1/account/devices', current))).data
-            .devices,
-        ).toHaveLength(2);
-      }
-    },
-  );
-  it('免费账号并发争取最后一个名额只成功一台，原设备继续有效', async () => {
-    const actor = await seed();
-    const results = await Promise.all([login(actor, ''), login(actor, '')]);
-    expect(results.map((response) => response.status).sort()).toEqual([
-      200, 409,
-    ]);
-    expect(await rows('session')).toHaveLength(2);
-    expect(await rows('login_device')).toHaveLength(2);
-    expect(
-      (await json(await request('/api/v1/account/devices', actor))).data
-        .devices,
-    ).toHaveLength(2);
-  });
-  it('免费账号退出一台后可在新安装登录，剩余设备不受影响', async () => {
-    const actor = await seed();
-    const second = await login(actor, '');
-    await json(second);
-    const secondActor = {
-      ...actor,
-      token: required(second.headers.get('set-auth-token')),
-    };
-    const devices = (
-      await json(await request('/api/v1/account/devices', actor))
-    ).data.devices;
-    const current = required(
-      devices.find((device: { isCurrent: boolean }) => device.isCurrent),
-    );
-    await json(
-      await request(`/api/v1/account/devices/${current.id}`, actor, 'DELETE'),
-    );
-    await json(await login(actor, ''));
-    expect((await request('/api/v1/account/devices', actor)).status).toBe(401);
-    expect(
-      (await json(await request('/api/v1/account/devices', secondActor))).data
-        .devices,
-    ).toHaveLength(2);
-  });
-  it.each(['pro'] as const)(
-    '%s 允许超过两台，本人会话和设备退出正常',
-    async (plan) => {
-      const actor = await seed('user', { plan });
-      for (let index = 0; index < 2; index++) {
-        const signed = await json(await login(actor, ''));
-        expect(signed.token).toBeTruthy();
-      }
-      const deviceList = (
-        await json(await request('/api/v1/account/devices', actor))
-      ).data.devices;
-      expect(deviceList).toHaveLength(3);
-      const other = deviceList.find(
-        (d: { isCurrent: boolean }) => !d.isCurrent,
-      );
-      await json(
-        await request(`/api/v1/account/devices/${other?.id}`, actor, 'DELETE'),
-      );
-      expect(
-        (await json(await request('/api/v1/account/devices', actor))).data
-          .devices,
-      ).toHaveLength(2);
-      expect(
-        (await json(await request('/api/v1/account/sessions', actor))).data
-          .sessions,
-      ).toHaveLength(2);
-    },
-  );
-  it.each([tursoAccess])(
-    '%s 独立复核到期设备，拒绝请求也提交清退和审计',
-    async (path) => {
-      const actor = await seed('user', { plan: 'pro' });
-      let recent = actor;
-      for (let i = 0; i < 2; i++) {
-        const response = await login(actor, '');
-        await json(response);
-        recent = {
-          ...actor,
-          token: required(response.headers.get('set-auth-token')),
-        };
-      }
-      await store.transaction((tx) =>
-        tx
-          .update(tables.membership)
-          .set({ expiresAt: new Date(Date.now() - 1000) })
-          .where(eq(tables.membership.userId, actor.id)),
-      );
-      expect((await request(path, actor)).status).toBe(401);
-      expect(
-        await store.transaction((tx) =>
-          tx
-            .select()
-            .from(tables.session)
-            .where(eq(tables.session.id, actor.sessionId)),
-        ),
-      ).toEqual([]);
-      expect(
-        (
-          await store.transaction((tx) => tx.select().from(tables.auditEvent))
-        ).some((event) => event.eventType === 'session.device_policy_enforced'),
-      ).toBe(true);
-      expect((await request(tursoAccess, recent)).status).toBe(200);
-      expect((await request(tursoAccess, actor)).status).toBe(401);
-    },
-  );
-  it('Max 保持两台，Pro 到期保留最近两台且续费不恢复已撤销会话', async () => {
-    const max = await seed('user', { plan: 'max' });
-    await json(await login(max, ''));
-    expect((await login(max, '')).status).toBe(409);
-    const pro = await seed('user', { plan: 'pro' });
-    const recentDevices = [];
-    for (let index = 0; index < 2; index++) {
-      const response = await login(pro, '');
-      await json(response);
-      recentDevices.push({
-        ...pro,
-        token: required(response.headers.get('set-auth-token')),
-        deviceToken: required(response.headers.get('set-device-token')),
-      });
-    }
-    await store.transaction(async (tx) => {
-      await tx
-        .update(tables.membership)
-        .set({ expiresAt: new Date(Date.now() - 1000) })
-        .where(eq(tables.membership.userId, pro.id));
-    });
-    expect((await request('/api/v1/account/devices', pro)).status).toBe(401);
-    for (const recent of recentDevices) {
-      expect(
-        (await json(await request('/api/v1/account/devices', recent))).data
-          .devices,
-      ).toHaveLength(2);
-      expect((await login(recent)).status).toBe(200);
-    }
-    expect((await login(pro)).status).toBe(409);
-    await store.transaction((tx) =>
-      tx
-        .update(tables.membership)
-        .set({ expiresAt: new Date(Date.now() + 86400000) })
-        .where(eq(tables.membership.userId, pro.id)),
-    );
-    expect((await request('/api/v1/account/devices', pro)).status).toBe(401);
-    expect((await login(pro)).status).toBe(200);
-  });
-  it.each(['user', 'admin', 'super_admin'] as const)(
     '%s 改密码保留当前原 Bearer、撤销其他设备会话',
     async (role) => {
       const actor = await seed(role, { plan: 'pro' });
-      const other = await login(actor, '');
+      const other = await login(actor);
       await json(other);
       await json(
         await request('/api/v1/account/password', actor, 'PATCH', {
@@ -471,21 +292,14 @@ describe('SQLite 全量 HTTP：认证、账户与权限', () => {
           newPassword: nextPassword,
         }),
       );
-      expect(
-        (await json(await request('/api/v1/account/sessions', actor))).data
-          .sessions,
-      ).toHaveLength(1);
-      expect((await login(actor, actor.deviceToken, password)).status).toBe(
-        401,
-      );
-      expect((await login(actor, actor.deviceToken, nextPassword)).status).toBe(
-        200,
-      );
+      expect(await rows('session')).toHaveLength(1);
+      expect((await login(actor, password)).status).toBe(401);
+      expect((await login(actor, nextPassword)).status).toBe(200);
     },
   );
   it('更换邮箱申请／确认保留当前会话并撤销其他会话', async () => {
     const actor = await seed('user', { plan: 'pro' });
-    await json(await login(actor, ''));
+    await json(await login(actor));
     const newEmail = 'changed@example.test';
     await json(
       await request('/api/v1/account/email-change/request', actor, 'POST', {
@@ -529,9 +343,7 @@ describe('SQLite 全量 HTTP：认证、账户与权限', () => {
       await json(response);
       expect(response.headers.get('set-auth-token')).toBeNull();
       expect(await rows('session')).toHaveLength(0);
-      expect((await login(actor, actor.deviceToken, nextPassword)).status).toBe(
-        200,
-      );
+      expect((await login(actor, nextPassword)).status).toBe(200);
     },
   );
   it('找回密码五次错误持久耗尽，正确码不能绕过', async () => {
@@ -678,7 +490,7 @@ describe('SQLite 全量 HTTP：后台与会员', () => {
         reason: '测试停用',
       }),
     );
-    expect((await request('/api/v1/account/sessions', target)).status).toBe(
+    expect((await request('/api/v1/account/memberships', target)).status).toBe(
       401,
     );
     expect((await login(target)).status).toBe(403);
@@ -687,7 +499,7 @@ describe('SQLite 全量 HTTP：后台与会员', () => {
         banned: false,
       }),
     );
-    expect((await request('/api/v1/account/sessions', target)).status).toBe(
+    expect((await request('/api/v1/account/memberships', target)).status).toBe(
       401,
     );
     expect((await login(target)).status).toBe(200);
@@ -700,42 +512,6 @@ describe('SQLite 全量 HTTP：后台与会员', () => {
           })
         ).status,
       ).toBe(403);
-  });
-  it('后台会话列表、单条撤销及清空不能操作超管', async () => {
-    const admin = await seed('admin'),
-      target = await seed('user', { plan: 'pro' }),
-      root = await seed('super_admin');
-    await json(await login(target, ''));
-    const sessions = (
-      await json(
-        await request(`/api/admin/v1/users/${target.id}/sessions`, admin),
-      )
-    ).data.sessions;
-    expect(sessions).toHaveLength(2);
-    await json(
-      await request(
-        `/api/admin/v1/users/${target.id}/sessions/${sessions[0]?.id}`,
-        admin,
-        'DELETE',
-      ),
-    );
-    await json(
-      await request(
-        `/api/admin/v1/users/${target.id}/sessions`,
-        admin,
-        'DELETE',
-      ),
-    );
-    expect(
-      (
-        await json(
-          await request(`/api/admin/v1/users/${target.id}/sessions`, admin),
-        )
-      ).data.sessions,
-    ).toHaveLength(0);
-    expect(
-      (await request(`/api/admin/v1/users/${root.id}/sessions`, admin)).status,
-    ).toBe(403);
   });
   it.each(['pro'] as const)(
     '%s 造码、本人核销、重试幂等、权限隔离',
@@ -835,8 +611,8 @@ describe('SQLite 全量 HTTP：后台与会员', () => {
           { plan: 'pro_plus', active: false, expiresAt: null },
         ],
       });
-      await json(await login(target, ''));
-      expect((await login(target, '')).status).toBe(409);
+      await json(await login(target));
+      expect((await login(target)).status).toBe(200);
       expect(
         (await json(await request('/api/admin/v1/redemption-codes', root))).data
           .total,
@@ -1156,9 +932,6 @@ describe('SQLite 关键写入故障与提交失败原子性', () => {
     'role-revoke',
     'ban',
     'restore',
-    'session-one',
-    'session-others',
-    'device',
     'password',
     'email-request',
     'email-confirm',
@@ -1172,7 +945,7 @@ describe('SQLite 关键写入故障与提交失败原子性', () => {
     const target = await seed(operation === 'role-revoke' ? 'admin' : 'user', {
       plan: 'pro',
     });
-    await json(await login(target, ''));
+    await json(await login(target));
     if (operation === 'domain-delete')
       await store.transaction(async (tx) => {
         await tx
@@ -1215,10 +988,6 @@ describe('SQLite 关键写入故障与提交失败原子性', () => {
       operation === 'code-disable' || operation === 'redeem'
         ? await code(root)
         : undefined;
-    const device = required(
-      (await json(await request('/api/v1/account/devices', root))).data
-        .devices[0],
-    );
     switch (operation) {
       case 'domain-create':
         return () =>
@@ -1253,19 +1022,6 @@ describe('SQLite 关键写入故障与提交失败原子性', () => {
           request(`/api/admin/v1/users/${target.id}/status`, root, 'PATCH', {
             banned: false,
           });
-      case 'session-one':
-        return () =>
-          request(
-            `/api/v1/account/sessions/${target.sessionId}`,
-            target,
-            'DELETE',
-          );
-      case 'session-others':
-        return () =>
-          request('/api/v1/account/sessions/revoke-others', target, 'POST');
-      case 'device':
-        return () =>
-          request(`/api/v1/account/devices/${device.id}`, root, 'DELETE');
       case 'password':
         return () =>
           request('/api/v1/account/password', target, 'PATCH', {
@@ -1320,7 +1076,6 @@ describe('SQLite 关键写入故障与提交失败原子性', () => {
         'session',
         'verification',
         'blocked_email_domain',
-        'login_device',
         'membership',
         'membership_point_grant',
         'redemption_code',
@@ -1401,28 +1156,6 @@ describe('SQLite 关键写入故障与提交失败原子性', () => {
       ).status,
     ).toBe(503);
     expect(await snapshot()).toEqual(before);
-  });
-  it('本人单条会话和设备不能删除他人目标', async () => {
-    const actor = await seed(),
-      other = await seed();
-    const device = required(
-      (await json(await request('/api/v1/account/devices', other))).data
-        .devices[0],
-    );
-    expect(
-      (
-        await request(
-          `/api/v1/account/sessions/${other.sessionId}`,
-          actor,
-          'DELETE',
-        )
-      ).status,
-    ).toBe(404);
-    expect(
-      (await request(`/api/v1/account/devices/${device.id}`, actor, 'DELETE'))
-        .status,
-    ).toBe(404);
-    expect(await rows('session')).toHaveLength(2);
   });
   it('停用／未验证账号与未知邮箱找回密码失败，不发信', async () => {
     const banned = await seed('user', { banned: true }),

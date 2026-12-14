@@ -1,6 +1,5 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import * as authConfig from '../src/auth/config';
 import { db } from '../src/db/sqlite/runtime';
 import {
   SYNC_NOTIFICATION_CHANNEL,
@@ -12,7 +11,7 @@ import type { SyncStreamRuntime } from '../src/routes/sync-notifications/stream-
 
 // 本文件只隔离 SQL／监听驱动，真实 Bearer／SQLite 在临时文件集成套件验证。
 const start = new Date('2026-11-27T00:00:00.000Z').getTime();
-type Identity = { userId: string; sessionId: string; deviceId: string };
+type Identity = { userId: string; sessionId: string };
 type Actor = Identity & {
   expiresAt: number;
   failure?: 'unauthorized' | 'forbidden';
@@ -29,16 +28,10 @@ let states: Map<string, { version: string; changedAt: string | null }>;
 let hub: ReturnType<typeof createSyncNotificationStreamHub>;
 let listeners: Listener[];
 let factory: ReturnType<typeof vi.fn<() => SyncStreamRuntime>>;
-function addActor(
-  name = 'first',
-  userId = 'self',
-  deviceId = name,
-  sessionId = name,
-) {
+function addActor(name = 'first', userId = 'self', sessionId = name) {
   const authorization = `Bearer ${name}`;
   actors.set(authorization, {
     userId,
-    deviceId,
     sessionId,
     expiresAt: start + 3_600_000,
   });
@@ -83,10 +76,6 @@ describe('SSE 最新信号／资源租约', () => {
     states = new Map();
     listeners = [];
     addActor();
-    vi.spyOn(authConfig, 'enforceSessionDevicePolicy').mockResolvedValue({
-      checked: true,
-      valid: true,
-    });
     vi.spyOn(
       notifications,
       'readOwnSyncNotificationStreamSnapshot',
@@ -97,8 +86,7 @@ describe('SSE 最新信号／资源租约', () => {
       if (
         input.identity &&
         (input.identity.userId !== actor.userId ||
-          input.identity.sessionId !== actor.sessionId ||
-          input.identity.deviceId !== actor.deviceId)
+          input.identity.sessionId !== actor.sessionId)
       )
         return { status: 'unauthorized' };
       return {
@@ -106,7 +94,6 @@ describe('SSE 最新信号／资源租约', () => {
         identity: {
           userId: actor.userId,
           sessionId: actor.sessionId,
-          deviceId: actor.deviceId,
         },
         expiresAt: actor.expiresAt,
         data: states.get(actor.userId) ?? { version: '0', changedAt: null },
@@ -418,10 +405,8 @@ describe('SSE 最新信号／资源租约', () => {
     const same = await reader();
     const another = await reader(addActor('another-device'));
     for (const current of [first, same, another]) await current.read();
-    vi.mocked(authConfig.enforceSessionDevicePolicy).mockClear();
     vi.mocked(notifications.readOwnSyncNotificationStreamSnapshot).mockClear();
     await hub.refresh();
-    expect(authConfig.enforceSessionDevicePolicy).toHaveBeenCalledTimes(1);
     expect(
       notifications.readOwnSyncNotificationStreamSnapshot,
     ).toHaveBeenCalledTimes(2);
@@ -717,9 +702,6 @@ describe('SSE 最新信号／资源租约', () => {
         pending--;
       }
     }
-    vi.mocked(authConfig.enforceSessionDevicePolicy).mockImplementation(() =>
-      bounded(async () => ({ checked: true, valid: true })),
-    );
     read.mockImplementation((...input) => bounded(() => original(...input)));
     const tokens = Array.from({ length: 200 }, (_, index) =>
       addActor(`capacity-${index}`, `owner-${Math.floor(index / 2)}`),

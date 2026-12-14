@@ -1,8 +1,6 @@
 import { createHash } from 'node:crypto';
 import { and, eq, gte, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { enforceDevicePolicy } from '../../auth/login-devices';
-import { AccessRejected } from '../../auth/management-policy';
 import type { SqliteTransaction } from '../../db/sqlite/client';
 import { type Database, db } from '../../db/sqlite/runtime';
 import {
@@ -25,7 +23,7 @@ import {
 } from './policy';
 
 type Options = { database?: Database; now?: Date };
-// 设备清退必须先提交；被清退的当前会话不能在同一事务中发点或预留。
+// 本人鉴权、额度写入和结束复核共用同一事务。
 async function withAiOwner<T>(
   authorization: string,
   options: Options,
@@ -34,19 +32,12 @@ async function withAiOwner<T>(
     locked: Awaited<ReturnType<typeof lockMembershipActor>>,
   ) => Promise<T>,
 ) {
-  const checked = await (options.database ?? db).transaction(async (tx) => {
+  return (options.database ?? db).transaction(async (tx) => {
     const locked = await lockMembershipActor(tx, authorization);
-    if (!locked.lockedSession.deviceId)
-      throw new AccessRejected('unauthorized');
-    const policy = await enforceDevicePolicy(tx, locked.actor.id);
-    if (policy.removed.has(locked.lockedSession.id))
-      return { authorized: false } as const;
     const result = await work(tx, locked);
     await assertMembershipActorUnchanged(tx, locked);
-    return { authorized: true, result } as const;
+    return result;
   });
-  if (!checked.authorized) throw new AccessRejected('unauthorized');
-  return checked.result;
 }
 async function readEntitlement(
   tx: SqliteTransaction,

@@ -127,6 +127,3 @@ describe('管理接口鉴权', () => {
     }
   });
 });
-vi.mock('../src/plugins/device-access', () => ({
-  checkDeviceRequest: vi.fn().mockResolvedValue(undefined),
-}));

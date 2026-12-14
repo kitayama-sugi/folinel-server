@@ -666,9 +666,6 @@ describe('验证并确认更换邮箱', () => {
     expect(mocked.connect).not.toHaveBeenCalled();
   });
 });
-vi.mock('../src/plugins/device-access', () => ({
-  checkDeviceRequest: vi.fn().mockResolvedValue(undefined),
-}));
 
 vi.mock('../src/db/sqlite/runtime', async () => ({
   db: (await import('./helpers/sqlite-driver')).database,

@@ -39,7 +39,6 @@ const baselineTables = [
   'account',
   'verification',
   'blocked_email_domain',
-  'login_device',
   'membership',
   'membership_point_grant',
   'redemption_code',
@@ -65,6 +64,7 @@ async function verifyHistory(tx: SqliteTransaction, allowUpgrade: boolean) {
   )
     throw new Error('SQLite 迁移记录不符合当前版本。');
   const tables = [...baselineTables];
+  if (recorded.length < 12) tables.push('login_device');
   if (recorded.length >= 7) tables.push('device_code');
   if (recorded.length >= 10)
     tables.push('ai_subscription', 'ai_period', 'ai_request', 'ai_ledger');

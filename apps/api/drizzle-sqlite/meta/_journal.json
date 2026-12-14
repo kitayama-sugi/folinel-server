@@ -78,6 +78,13 @@
       "when": 1796995277595,
       "tag": "0010_drop_legacy_library",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1797056806508,
+      "tag": "0011_remove_device_management",
+      "breakpoints": true
     }
   ]
 }

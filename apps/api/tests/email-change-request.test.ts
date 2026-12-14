@@ -687,9 +687,6 @@ describe('申请更换自己的邮箱', () => {
     expect(transaction.connect).not.toHaveBeenCalled();
   });
 });
-vi.mock('../src/plugins/device-access', () => ({
-  checkDeviceRequest: vi.fn().mockResolvedValue(undefined),
-}));
 
 vi.mock('../src/db/sqlite/runtime', async () => ({
   db: (await import('./helpers/sqlite-driver')).database,

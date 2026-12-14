@@ -40,11 +40,11 @@ export const syncNotificationVersionInput = z
       BigInt(value) <= SYNC_NOTIFICATION_MAX_VERSION,
   );
 
-// 固定窗口仅在当前进程共享；设备键来自原会话，不接受客户端目标或指纹。
+// 固定窗口仅在当前进程共享；限流键来自原会话，不接受客户端目标或指纹。
 export const syncNotificationLimiters = {
   publish: {
-    device: new RateLimiterMemory({
-      keyPrefix: 'sync-publish-device',
+    session: new RateLimiterMemory({
+      keyPrefix: 'sync-publish-session',
       points: 30,
       duration: 60,
     }),
@@ -55,8 +55,8 @@ export const syncNotificationLimiters = {
     }),
   },
   query: {
-    device: new RateLimiterMemory({
-      keyPrefix: 'sync-query-device',
+    session: new RateLimiterMemory({
+      keyPrefix: 'sync-query-session',
       points: 120,
       duration: 60,
     }),
@@ -70,11 +70,11 @@ export const syncNotificationLimiters = {
 async function consumeLimit(
   action: keyof typeof syncNotificationLimiters,
   userId: string,
-  deviceId: string,
+  sessionId: string,
 ): Promise<LimitFailure | undefined> {
   const limits = syncNotificationLimiters[action];
   try {
-    await limits.device.consume(`${userId}:${deviceId}`);
+    await limits.session.consume(`${userId}:${sessionId}`);
     await limits.account.consume(userId);
   } catch (error) {
     if (error instanceof RateLimiterRes)
@@ -161,11 +161,10 @@ export async function publishOwnSyncNotification(
           transaction,
           input.authorization,
         );
-        if (!initial.session.deviceId) throw new AccessRejected('unauthorized');
         const limited = await consumeLimit(
           'publish',
           initial.user.id,
-          initial.session.deviceId,
+          initial.session.id,
         );
         if (limited) return limited;
         const [owner] = await lockManagementUsers(transaction, [
@@ -181,12 +180,11 @@ export async function publishOwnSyncNotification(
         if (owner.banned || owner.role !== current.user.role)
           throw new AccessRejected('forbidden');
         const lockedSession = await lockCurrentSession(transaction, current);
-        if (!lockedSession.deviceId) throw new AccessRejected('unauthorized');
         if (
-          lockedSession.deviceId !== current.session.deviceId ||
-          lockedSession.deviceId !== initial.session.deviceId
+          lockedSession.id !== current.session.id ||
+          lockedSession.id !== initial.session.id
         )
-          throw new Error('通知会话的设备关联发生变化。');
+          throw new Error('通知会话身份发生变化。');
         const saved = await advanceSyncVersion(transaction, owner.id);
         const [preservedOwner] = await transaction
           .select()
@@ -243,11 +241,10 @@ export async function queryOwnSyncNotifications(
           transaction,
           input.authorization,
         );
-        if (!current.session.deviceId) throw new AccessRejected('unauthorized');
         const limited = await consumeLimit(
           'query',
           current.user.id,
-          current.session.deviceId,
+          current.session.id,
         );
         if (limited) return limited;
         // 认证和最新版本共用只读快照；不保存客户端已读／完成位置或创建零版本行。
@@ -276,7 +273,6 @@ export async function queryOwnSyncNotifications(
 export type SyncNotificationStreamIdentity = {
   userId: string;
   sessionId: string;
-  deviceId: string;
 };
 export type SyncNotificationStreamSnapshot =
   | {
@@ -301,12 +297,7 @@ export async function readOwnSyncNotificationStreamSnapshot(
           input.authorization,
           input.identity?.userId,
         );
-        if (
-          !current.session.deviceId ||
-          (input.identity &&
-            (input.identity.sessionId !== current.session.id ||
-              input.identity.deviceId !== current.session.deviceId))
-        )
+        if (input.identity && input.identity.sessionId !== current.session.id)
           throw new AccessRejected('unauthorized');
         const record = await readSyncState(transaction, current.user.id);
         if (record) assertState(record);
@@ -319,7 +310,6 @@ export async function readOwnSyncNotificationStreamSnapshot(
           identity: {
             userId: current.user.id,
             sessionId: current.session.id,
-            deviceId: current.session.deviceId,
           },
           expiresAt,
           data: {

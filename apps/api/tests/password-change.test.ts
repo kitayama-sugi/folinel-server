@@ -205,6 +205,3 @@ describe('已登录改密码契约', () => {
     expect(changeOwnPassword).not.toHaveBeenCalled();
   });
 });
-vi.mock('../src/plugins/device-access', () => ({
-  checkDeviceRequest: vi.fn().mockResolvedValue(undefined),
-}));

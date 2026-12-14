@@ -1,6 +1,5 @@
 import { withHeaders } from '@elysia/openapi';
 import { t } from 'elysia';
-import { DEVICE_TOKEN_PATTERN } from '../../auth/device-policy';
 import { errorResponseModel } from '../../libs/error-model';
 import { QR_DEVICE_CODE_PATTERN, QR_USER_CODE_PATTERN } from './service';
 
@@ -15,11 +14,6 @@ export const qrPollBody = t.Object(
   },
   { additionalProperties: false },
 );
-export const qrPollHeaders = t.Object({
-  'x-device-token': t.Optional(
-    t.String({ pattern: DEVICE_TOKEN_PATTERN, writeOnly: true }),
-  ),
-});
 export const qrResponses = {
   400: errorResponseModel(t.Literal('INVALID_JSON')),
   401: errorResponseModel(t.Literal('UNAUTHORIZED')),
@@ -30,13 +24,10 @@ export const qrResponses = {
       'QR_LOGIN_CLAIMED',
       'QR_LOGIN_DENIED',
       'QR_LOGIN_APPROVAL_INVALID',
-      'DEVICE_CREDENTIAL_INVALID',
     ]),
   ),
   404: errorResponseModel(t.Literal('QR_LOGIN_INVALID')),
-  409: errorResponseModel(
-    t.UnionEnum(['QR_LOGIN_PROCESSED', 'DEVICE_LIMIT_REACHED']),
-  ),
+  409: errorResponseModel(t.Literal('QR_LOGIN_PROCESSED')),
   410: errorResponseModel(t.Literal('QR_LOGIN_EXPIRED')),
   422: errorResponseModel(t.Literal('INVALID_REQUEST')),
   429: withHeaders(errorResponseModel(t.Literal('RATE_LIMITED')), {
@@ -67,24 +58,13 @@ export const qrReviewedResponse = t.Object({
     expiresAt: t.String({ format: 'date-time' }),
   }),
 });
-export const qrPolledResponse = withHeaders(
-  t.Object({
-    data: t.Union([
-      t.Object({ status: t.Literal('pending'), interval: t.Literal(5) }),
-      t.Object({
-        status: t.Literal('authorized'),
-        token: t.String(),
-        expiresIn: t.Integer({ minimum: 1 }),
-      }),
-    ]),
-  }),
-  {
-    'set-device-token': t.Optional(
-      t.String({
-        pattern: DEVICE_TOKEN_PATTERN,
-        description:
-          '仅 authorized 且事务已提交时返回；保存为该账号桌面安装凭据。',
-      }),
-    ),
-  },
-);
+export const qrPolledResponse = t.Object({
+  data: t.Union([
+    t.Object({ status: t.Literal('pending'), interval: t.Literal(5) }),
+    t.Object({
+      status: t.Literal('authorized'),
+      token: t.String(),
+      expiresIn: t.Integer({ minimum: 1 }),
+    }),
+  ]),
+});

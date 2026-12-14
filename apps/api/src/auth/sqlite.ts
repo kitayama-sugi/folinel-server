@@ -4,15 +4,15 @@ import type { SqliteExecutor } from '../db/sqlite/client';
 import * as schema from '../db/sqlite/schema';
 import { createAuthOptions, type SessionCreateHook } from './options';
 
-// SQLite 认证工厂；创建会话必须显式提供设备绑定 hook。
+// SQLite 认证工厂；读写复用调用方的连接或事务。
 export function createSqliteAuth(
   database: SqliteExecutor,
-  beforeSessionCreate: SessionCreateHook,
+  beforeSessionCreate?: SessionCreateHook,
 ) {
   return betterAuth(
     createAuthOptions({
       database: drizzleAdapter(database, { provider: 'sqlite', schema }),
-      beforeSessionCreate,
+      ...(beforeSessionCreate ? { beforeSessionCreate } : {}),
     }),
   );
 }

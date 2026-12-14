@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { authClient } from "@/lib/auth-client"
-import { getDeviceToken, saveDeviceToken, setToken } from "@/lib/credentials"
+import { setToken } from "@/lib/credentials"
 import { authErrorMessage } from "@/lib/auth-errors"
 
 export function LoginForm({ notice }: { notice?: string }) {
@@ -21,7 +21,6 @@ export function LoginForm({ notice }: { notice?: string }) {
     setBusy(true)
     setError("")
     const email = String(fields.get("email")).trim().toLowerCase()
-    const deviceToken = getDeviceToken(email)
     let authToken: string | null = null
     let retryAfter: string | null = null
     try {
@@ -32,11 +31,8 @@ export function LoginForm({ notice }: { notice?: string }) {
           rememberMe: true,
         },
         {
-          headers: deviceToken ? { "X-Device-Token": deviceToken } : {},
           onSuccess: ({ response }) => {
             authToken = response.headers.get("set-auth-token")
-            const device = response.headers.get("set-device-token")
-            if (device) saveDeviceToken(email, device)
           },
           onError: ({ response }) => {
             retryAfter = response.headers.get("Retry-After")

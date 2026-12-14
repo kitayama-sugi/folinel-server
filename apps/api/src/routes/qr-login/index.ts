@@ -4,7 +4,6 @@ import {
   qrCreatedResponse,
   qrPollBody,
   qrPolledResponse,
-  qrPollHeaders,
   qrResponses,
   qrReviewBody,
   qrReviewedResponse,
@@ -35,22 +34,15 @@ export const qrLoginRoutes = new Elysia({ name: 'qr-login' })
     '/api/v1/auth/qr-login/poll',
     {
       body: qrPollBody,
-      headers: qrPollHeaders,
       response: { 200: qrPolledResponse, ...qrResponses },
       detail: {
         operationId: 'pollQrLogin',
         tags: ['扫码登录'],
         description:
-          '桌面持私有deviceCode每5秒轮询；已知码由库持久限制间隔，额外每进程每分钟600次。批准后重新验证手机授权及Free两台／有效Pro不限，原子消费码并创建绑定桌面会话；同安装可带X-Device-Token。提交后才发布Bearer和Set-Device-Token，手机保持登录。失败不泄露凭据；成功重放404，响应丢失需重新扫码。',
+          '桌面持私有deviceCode每5秒轮询；已知码由库持久限制间隔，额外每进程每分钟600次。批准后重新验证手机授权，原子消费码并创建桌面基础会话，不绑定设备或限制登录台数。提交后才发布Bearer，手机保持登录。失败不泄露凭据；成功重放404，响应丢失需重新扫码。',
       },
     },
-    ({ body, request }) =>
-      qrResponse(() =>
-        pollQrLogin({
-          ...body,
-          deviceToken: request.headers.get('x-device-token'),
-        }),
-      ),
+    ({ body }) => qrResponse(() => pollQrLogin(body)),
   )
   .post(
     '/api/v1/account/qr-login/review',
@@ -62,7 +54,7 @@ export const qrLoginRoutes = new Elysia({ name: 'qr-login' })
         tags: ['扫码登录'],
         security: [{ bearerAuth: [] }],
         description:
-          '已登录手机以原有效绑定Bearer查看二维码请求；首次查看绑定当前账号。返回待授权客户端和过期时间，其他账号不能接管。扫码后必须展示核对与确认界面，不能自动批准；手机操作每用户每分钟30次。',
+          '已登录手机以原有效Bearer查看二维码请求；首次查看绑定当前账号。返回待授权客户端和过期时间，其他账号不能接管。扫码后必须展示核对与确认界面，不能自动批准；手机操作每用户每分钟30次。',
       },
     },
     ({ body, request }) =>
@@ -86,7 +78,7 @@ export const qrLoginRoutes = new Elysia({ name: 'qr-login' })
         tags: ['扫码登录'],
         security: [{ bearerAuth: [] }],
         description:
-          '手机用户明确确认后调用；须先查看并绑定同账号，记录当前批准会话，批准与审计同事务。批准不占用设备名额；桌面领取时复核手机会话、账号状态和设备额度。',
+          '手机用户明确确认后调用；须先查看并绑定同账号，记录当前批准会话，批准与审计同事务。桌面领取时复核手机会话和账号状态。',
       },
     },
     ({ body, request }) =>

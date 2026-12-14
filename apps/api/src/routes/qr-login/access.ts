@@ -1,7 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { RateLimiterMemory, RateLimiterRes } from 'rate-limiter-flexible';
 import { createTransactionAuth } from '../../auth/config';
-import { enforceDevicePolicy } from '../../auth/login-devices';
 import {
   lockCurrentSession,
   requireAccountSession,
@@ -45,9 +44,7 @@ export async function requireQrActor(
   const current = await requireAccountSession(scoped, authorization);
   if (!current.user.emailVerified) throw new QrLoginError('EMAIL_NOT_VERIFIED');
   const locked = await lockCurrentSession(tx, current);
-  if (!locked.deviceId) throw new QrLoginError('UNAUTHORIZED');
-  const policy = await enforceDevicePolicy(tx, current.user.id);
-  if (policy.removed.has(locked.id) || locked.expiresAt.getTime() <= Date.now())
+  if (locked.expiresAt.getTime() <= Date.now())
     throw new QrLoginError('UNAUTHORIZED');
   return { current, scoped };
 }

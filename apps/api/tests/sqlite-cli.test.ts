@@ -102,7 +102,7 @@ describe('SQLite 显式初始化命令与 Bun 运行时', () => {
     const result = await run('tests/fixtures/sqlite-registration-http.ts');
     expect(result).toEqual({
       code: 0,
-      output: 'Bun SQLite 注册 HTTP、SMTP 失败、并发确认与绑定会话通过。\n',
+      output: 'Bun SQLite 注册 HTTP、SMTP 失败、并发确认与基础会话通过。\n',
     });
   }, 15000);
 });

@@ -37,19 +37,12 @@ try {
     port: 0,
   });
   const origin = `http://127.0.0.1:${app.server?.port}`;
-  const send = (
-    path: string,
-    method = 'GET',
-    body?: unknown,
-    token?: string,
-    deviceToken?: string,
-  ) =>
+  const send = (path: string, method = 'GET', body?: unknown, token?: string) =>
     fetch(origin + path, {
       method,
       headers: {
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
         ...(token ? { authorization: `Bearer ${token}` } : {}),
-        ...(deviceToken ? { 'x-device-token': deviceToken } : {}),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
@@ -65,21 +58,16 @@ try {
     otp,
   });
   assert.equal(registered.status, 200);
-  const device = registered.headers.get('set-device-token') ?? undefined;
-  const login = await send(
-    '/api/auth/sign-in/email',
-    'POST',
-    { email, password },
-    undefined,
-    device,
-  );
+  assert.equal(registered.headers.get('set-device-token'), null);
+  const login = await send('/api/auth/sign-in/email', 'POST', {
+    email,
+    password,
+  });
   assert.equal(login.status, 200);
   const token = login.headers.get('set-auth-token') ?? undefined;
   assert.ok(token);
   for (const path of [
     '/api/auth/get-session',
-    '/api/v1/account/devices',
-    '/api/v1/account/sessions',
     '/api/v1/account/memberships',
     '/api/v1/account/sync-notifications',
   ])
@@ -113,10 +101,7 @@ try {
     deviceCode: qr.deviceCode,
   });
   assert.equal(desktop.status, 200);
-  assert.match(
-    desktop.headers.get('set-device-token') ?? '',
-    /^DEV-[a-f0-9]{64}$/,
-  );
+  assert.equal(desktop.headers.get('set-device-token'), null);
   const desktopToken = ((await desktop.json()) as { data: { token: string } })
     .data.token;
   assert.ok(desktopToken && desktopToken !== token);
@@ -132,8 +117,8 @@ try {
     email,
     password,
   });
-  assert.equal(third.status, 409);
-  assert.equal(third.headers.get('set-auth-token'), null);
+  assert.equal(third.status, 200);
+  assert.ok(third.headers.get('set-auth-token'));
   assert.equal(third.headers.get('set-device-token'), null);
   const stream = await fetch(
     `${origin}/api/v1/account/sync-notifications/stream`,
@@ -168,7 +153,7 @@ try {
   assert.equal(
     (
       await send(
-        '/api/v1/account/library/turso-access',
+        '/api/v1/account/library/crdt-access',
         'GET',
         undefined,
         desktopToken,
@@ -187,7 +172,7 @@ try {
     200,
   );
   assert.equal(
-    (await send('/api/v1/account/sessions', 'GET', undefined, token)).status,
+    (await send('/api/v1/account/memberships', 'GET', undefined, token)).status,
     401,
   );
   console.info(

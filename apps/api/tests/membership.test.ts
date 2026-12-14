@@ -383,6 +383,3 @@ describe('标准库兑换秘密与哈希', () => {
     expect(redemptionInput.safeParse(value).success).toBe(false);
   });
 });
-vi.mock('../src/plugins/device-access', () => ({
-  checkDeviceRequest: vi.fn().mockResolvedValue(undefined),
-}));

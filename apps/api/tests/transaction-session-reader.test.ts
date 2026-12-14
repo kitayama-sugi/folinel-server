@@ -6,10 +6,8 @@ import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import {
   createTransactionAuth,
-  enforceSessionDevicePolicy,
   readTransactionSession,
 } from '../src/auth/config';
-import { createDeviceLoginAttempt } from '../src/auth/device-policy';
 import { requireTransactionAccountSession } from '../src/auth/management-policy';
 import { initializeSqliteDatabase } from '../src/db/sqlite/migrate';
 import { session, user } from '../src/db/sqlite/schema';
@@ -29,7 +27,6 @@ async function fixture(name: string) {
     await tx.insert(user).values({ id, email, name, emailVerified: true });
     const auth = createTransactionAuth(tx, {
       disableVerificationCleanup: true,
-      deviceLogin: createDeviceLoginAttempt(),
     });
     const otp = await auth.api.createVerificationOTP({
       body: { email, type: 'sign-in' },
@@ -161,13 +158,12 @@ it('伪造 Bearer 或不匹配的用户身份不能通过检查', async () => {
   });
 });
 
-it('原生 get-session 的 Cookie 会话继续执行设备策略，业务仍由 Bearer 调用', async () => {
+it('原生 Cookie 基础会话可读取，业务仍由 Bearer 调用', async () => {
   const a = await fixture('native-cookie');
   expect(a.cookie).not.toBe('');
   expect(
-    await enforceSessionDevicePolicy(
-      new Headers({ cookie: a.cookie }),
-      a.store,
+    await a.store.transaction((tx) =>
+      readTransactionSession(tx, new Headers({ cookie: a.cookie })),
     ),
-  ).toEqual({ checked: true, valid: true });
+  ).toMatchObject({ user: { id: a.id } });
 });

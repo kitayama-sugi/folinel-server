@@ -6,13 +6,7 @@ import { join } from 'node:path';
 import { createSqliteAuth } from '../../src/auth/sqlite';
 import { openSqliteDatabase } from '../../src/db/sqlite/client';
 import { initializeSqliteDatabase } from '../../src/db/sqlite/migrate';
-import {
-  auditEvent,
-  loginDevice,
-  membership,
-  session,
-  user,
-} from '../../src/db/sqlite/schema';
+import { auditEvent, membership, user } from '../../src/db/sqlite/schema';
 
 // 只验证存储和 adapter 组合，不挂载业务 API，不模拟真实 SMTP。
 const directory = mkdtempSync(
@@ -43,12 +37,6 @@ try {
       });
       const [createdUser] = await tx.select().from(user);
       assert.ok(createdUser);
-      const [device] = await tx
-        .insert(loginDevice)
-        .values({ userId: createdUser.id, credentialHash: 'a'.repeat(64) })
-        .returning();
-      assert.ok(device);
-      await tx.update(session).set({ deviceId: device.id });
       await tx
         .insert(membership)
         .values({ userId: createdUser.id, plan: 'lifetime' });
@@ -66,7 +54,6 @@ try {
     'account',
     'session',
     'verification',
-    'login_device',
     'membership',
     'audit_event',
   ]) {
@@ -84,12 +71,6 @@ try {
     client.execute({
       sql: 'update session set device_id=?',
       args: [randomUUID()],
-    }),
-  );
-  await assert.rejects(
-    client.execute({
-      sql: 'update login_device set credential_hash=?',
-      args: [`${'a'.repeat(63)}\0`],
     }),
   );
   assert.deepEqual((await client.execute('pragma foreign_key_check')).rows, []);

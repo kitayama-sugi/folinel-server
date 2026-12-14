@@ -1,7 +1,6 @@
 import { sse } from 'elysia';
 import PQueue from 'p-queue';
 import { RateLimiterMemory, RateLimiterRes } from 'rate-limiter-flexible';
-import { enforceSessionDevicePolicy } from '../../auth/config';
 import {
   SYNC_NOTIFICATION_CHANNEL,
   syncNotificationSignalKey,
@@ -46,7 +45,6 @@ type Group = {
   userId: string;
   key: string;
   actors: Set<Actor>;
-  policy?: Promise<void>;
 };
 type Actor = {
   group: Group;
@@ -114,8 +112,8 @@ export function createSyncNotificationStreamHub(
   const dirtyGroups = new Set<Group>();
   // 通知复核不能一次占满共用 SQLite 的 32 个等待位；为业务事务保留余量。
   const queries = new PQueue({ concurrency: 4 });
-  const deviceLimit = new RateLimiterMemory({
-    keyPrefix: 'sync-stream-device',
+  const sessionLimit = new RateLimiterMemory({
+    keyPrefix: 'sync-stream-session',
     points: 6,
     duration: 60,
   });
@@ -277,31 +275,6 @@ export function createSyncNotificationStreamHub(
     })();
     await value.connect;
   }
-  async function policy(group: Group) {
-    if (group.policy) return group.policy;
-    const work = (async () => {
-      for (const actor of [...group.actors]) {
-        if (actor.closed) continue;
-        const checked = await operation(
-          () =>
-            enforceSessionDevicePolicy(
-              new Headers({ authorization: actor.authorization }),
-              actor.runtime.database,
-            ),
-          () => !actor.closed && !actor.runtime.closed,
-        );
-        if (!checked.checked || !checked.valid)
-          closeActor(actor, 'unauthorized');
-        else return;
-      }
-    })();
-    group.policy = work;
-    try {
-      await work;
-    } finally {
-      if (group.policy === work) delete group.policy;
-    }
-  }
   function validSnapshot(value: Ready) {
     if (
       !syncNotificationVersionInput.safeParse(value.data.version).success ||
@@ -318,7 +291,6 @@ export function createSyncNotificationStreamHub(
     if (actor.work) return actor.work;
     const work = (async (): Promise<Ready | { status: Failure }> => {
       try {
-        await policy(actor.group);
         if (actor.closed || actor.runtime.closed)
           return { status: actor.failure ?? 'unavailable' };
         const result = await operation(
@@ -337,7 +309,6 @@ export function createSyncNotificationStreamHub(
         if (
           result.identity.userId !== actor.identity.userId ||
           result.identity.sessionId !== actor.identity.sessionId ||
-          result.identity.deviceId !== actor.identity.deviceId ||
           result.expiresAt <= Date.now()
         ) {
           closeActor(actor, 'unauthorized');
@@ -504,17 +475,17 @@ export function createSyncNotificationStreamHub(
       if (initial.status !== 'ready') return initial;
       validSnapshot(initial);
       if (position > BigInt(initial.data.version)) return { status: 'ahead' };
-      await deviceLimit.consume(
-        `${initial.identity.userId}:${initial.identity.deviceId}`,
+      await sessionLimit.consume(
+        `${initial.identity.userId}:${initial.identity.sessionId}`,
       );
       await accountLimit.consume(initial.identity.userId);
       if (input.signal.aborted) return { status: 'aborted' };
       if (stopped || current.closed) return { status: 'unavailable' };
       let group = groups.get(initial.identity.userId);
-      const deviceCount = [...leases].filter(
+      const sessionCount = [...leases].filter(
         (value) =>
           value.actor.identity.userId === initial.identity.userId &&
-          value.actor.identity.deviceId === initial.identity.deviceId,
+          value.actor.identity.sessionId === initial.identity.sessionId,
       ).length;
       const accountCount = group
         ? [...group.actors].reduce(
@@ -523,7 +494,7 @@ export function createSyncNotificationStreamHub(
           )
         : 0;
       if (
-        deviceCount >= 2 ||
+        sessionCount >= 2 ||
         accountCount >= 16 ||
         leases.size >= maxConnections
       )
@@ -541,7 +512,6 @@ export function createSyncNotificationStreamHub(
         (value) =>
           value.authorization === input.authorization &&
           value.identity.sessionId === initial.identity.sessionId &&
-          value.identity.deviceId === initial.identity.deviceId &&
           !value.closed,
       );
       if (!actor) {

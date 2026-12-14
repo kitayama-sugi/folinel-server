@@ -54,7 +54,7 @@ export const accountSyncNotificationRoutes = new Elysia({
         operationId: 'publishOwnSyncNotification',
         summary: 'POST /api/v1/account/sync-notifications',
         description:
-          '客户端向 Turso 推送成功后，使用本人有效、已绑定 Bearer 发起无正文 POST。每账号只保存最新通知版本，首次为 1，同账号并发串行递增；重试可产生新版本。提交后通过 SSE 唤醒其他设备从 Turso 拉取。通知版本不是 Turso 复制游标。三角色规则相同；每进程每设备 60 秒最多 30 次、本账号最多 60 次，失败尝试也可消耗额度。',
+          '客户端向 Turso 推送成功后，使用本人有效 Bearer 发起无正文 POST。每账号只保存最新通知版本，首次为 1，同账号并发串行递增；重试可产生新版本。提交后通过 SSE 唤醒其他客户端从 Turso 拉取。通知版本不是 Turso 复制游标。三角色规则相同；每进程每基础会话 60 秒最多 30 次、本账号最多 60 次，失败尝试也可消耗额度。',
         tags: ['账户'],
         security: [{ bearerAuth: [] }],
       },
@@ -93,7 +93,7 @@ export const accountSyncNotificationRoutes = new Elysia({
         operationId: 'queryOwnSyncNotifications',
         summary: 'GET /api/v1/account/sync-notifications',
         description:
-          '有效、已绑定的本人 Bearer 只读比较最新通知版本；afterVersion 为规范 0–9223372036854775807 十进制字符串，省略按 0。小于最新值为 hasChanges=true，等于为 false，合法超前为 409。初始值为 0／null／false；不创建初始行或保存已读位置。每进程每设备 60 秒最多 120 次、本账号最多 600 次。在线设备也可通过 SSE 接收最新通知。实际内容从 Turso 拉取。',
+          '有效的本人 Bearer 只读比较最新通知版本；afterVersion 为规范 0–9223372036854775807 十进制字符串，省略按 0。小于最新值为 hasChanges=true，等于为 false，合法超前为 409。初始值为 0／null／false；不创建初始行或保存已读位置。每进程每基础会话 60 秒最多 120 次、本账号最多 600 次。在线客户端也可通过 SSE 接收最新通知。实际内容从 Turso 拉取。',
         tags: ['账户'],
         security: [{ bearerAuth: [] }],
       },

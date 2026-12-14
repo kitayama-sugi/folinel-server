@@ -2,11 +2,6 @@ import { APIError } from 'better-auth/api';
 import { count, eq, lte } from 'drizzle-orm';
 import { z } from 'zod';
 import { createTransactionAuth } from '../../auth/config';
-import {
-  assertDeviceLoginSaved,
-  createDeviceLoginAttempt,
-  recordDeviceLogin,
-} from '../../auth/login-devices';
 import type { SqliteTransaction } from '../../db/sqlite/client';
 import { type Database, db } from '../../db/sqlite/runtime';
 import { deviceCode } from '../../db/sqlite/schema';
@@ -174,14 +169,12 @@ type PollResult = {
   data:
     | { status: 'pending'; interval: 5 }
     | { status: 'authorized'; token: string; expiresIn: number };
-  deviceToken?: string;
 };
 export async function pollQrLogin(
-  input: { deviceCode: string; deviceToken?: string | null },
+  input: { deviceCode: string },
   database: Database = db,
 ): Promise<PollResult> {
   const code = parseCode(input.deviceCode, deviceCodeInput);
-  const attempt = createDeviceLoginAttempt(input.deviceToken);
   await consumeQrLimit(qrPollingLimiter, 'poll');
   const outcome = await database.transaction(
     async (tx): Promise<PollResult | { failure: QrLoginError }> => {
@@ -205,7 +198,6 @@ export async function pollQrLogin(
         }
       }
       const scoped = createTransactionAuth(tx, {
-        deviceLogin: attempt,
         readOnlySession: true,
         disableVerificationCleanup: true,
       });
@@ -255,16 +247,14 @@ export async function pollQrLogin(
         }),
         query: { disableCookieCache: true, disableRefresh: true },
       });
-      if (!desktop || desktop.user.id !== row.userId || !attempt.binding)
+      if (!desktop || desktop.user.id !== row.userId)
         throw new Error('扫码登录会话保存失败。');
-      await recordDeviceLogin(tx, attempt);
       await writeQrAudit(tx, desktop.user.id, row.id, 'session.qr_logged_in');
       const phone = await requireQrApproval(
         tx,
         row.approvalSessionId,
         row.userId,
       );
-      await assertDeviceLoginSaved(tx, attempt, desktop.session.id);
       if (
         row.expiresAt.getTime() <= Date.now() ||
         phone.session.expiresAt.getTime() <= Date.now()
@@ -276,7 +266,6 @@ export async function pollQrLogin(
           token: issued.access_token,
           expiresIn: issued.expires_in,
         },
-        deviceToken: attempt.binding.token,
       };
     },
   );

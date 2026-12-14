@@ -7,15 +7,11 @@ import { libraryRoutes } from '../library';
 import { accountMembershipRoutes } from '../memberships';
 import { accountRedemptionRoutes } from '../redemption-codes';
 import { accountSyncNotificationRoutes } from '../sync-notifications';
-import { accountDeviceRoutes } from './devices';
 import { passwordRoutes } from './password';
-import { accountSessionRoutes } from './sessions';
 
 export const accountRoutes = new Elysia({ prefix: '/api/v1/account' })
   .use(libraryRoutes)
   .use(passwordRoutes)
-  .use(accountSessionRoutes)
-  .use(accountDeviceRoutes)
   .use(accountMembershipRoutes)
   .use(accountRedemptionRoutes)
   .use(accountSyncNotificationRoutes)

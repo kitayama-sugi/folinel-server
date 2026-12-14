@@ -4,7 +4,6 @@ export const adminAccessControl = createAccessControl({
   management: ['access'],
   auditEvent: ['list'],
   user: ['list', 'get', 'ban', 'set-role'],
-  session: ['list', 'revoke'],
   blockedEmailDomain: ['list', 'create', 'delete'],
   membership: ['get'],
   redemptionCode: ['create', 'list', 'get', 'disable'],
@@ -15,14 +14,12 @@ export const adminRoles = {
   admin: adminAccessControl.newRole({
     management: ['access'],
     user: ['list', 'get', 'ban'],
-    session: ['list', 'revoke'],
     membership: ['get'],
   }),
   super_admin: adminAccessControl.newRole({
     management: ['access'],
     auditEvent: ['list'],
     user: ['list', 'get', 'ban', 'set-role'],
-    session: ['list', 'revoke'],
     blockedEmailDomain: ['list', 'create', 'delete'],
     membership: ['get'],
     redemptionCode: ['create', 'list', 'get', 'disable'],

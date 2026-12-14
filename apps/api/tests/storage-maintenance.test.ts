@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,15 +28,7 @@ afterEach(() => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-it('过期认证记录按批次删除，保留有效会话和设备凭据', async () => {
-  const deviceId = randomUUID();
-  await connection.db.insert(t.loginDevice).values({
-    id: deviceId,
-    userId: 'owner',
-    credentialHash: 'a'.repeat(64),
-    createdAt: now,
-    lastLoggedInAt: now,
-  });
+it('过期认证记录按批次删除，保留有效基础会话', async () => {
   for (const expired of [true, false]) {
     const id = expired ? 'old' : 'live',
       expiresAt = new Date(now.getTime() + (expired ? -1 : 86400000));
@@ -48,7 +39,6 @@ it('过期认证记录按批次删除，保留有效会话和设备凭据', asyn
       id,
       userId: 'owner',
       token: id,
-      deviceId,
       expiresAt,
       updatedAt: now,
     });
@@ -61,7 +51,6 @@ it('过期认证记录按批次删除，保留有效会话和设备凭据', asyn
   expect(
     (await connection.db.select().from(t.session)).map((row) => row.id),
   ).toEqual(['live']);
-  expect(await connection.db.select().from(t.loginDevice)).toHaveLength(1);
   expect(await cleanExpiredAuthentication(connection.db, now)).toEqual({
     verification: 0,
     session: 0,

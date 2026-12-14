@@ -25,14 +25,6 @@ export type UserPage = {
   limit: number
   offset: number
 }
-export type Session = {
-  id: string
-  createdAt: string
-  expiresAt: string
-  isCurrent: boolean
-  ipAddress: string | null
-  userAgent: string | null
-}
 export type Plan = "pro" | "pro_plus"
 export const planNames: Record<Plan, string> = {
   pro: "Pro",

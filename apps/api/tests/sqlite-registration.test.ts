@@ -5,8 +5,6 @@ import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { Elysia } from 'elysia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { hashDeviceToken } from '../src/auth/device-policy';
-import * as sqliteDevice from '../src/auth/login-devices';
 import {
   registrationCodeLimiter,
   registrationConfirmLimiter,
@@ -19,7 +17,6 @@ import {
   account,
   auditEvent,
   blockedEmailDomain,
-  loginDevice,
   membership,
   session,
   user,
@@ -91,7 +88,6 @@ async function snapshot() {
     'account',
     'session',
     'verification',
-    'login_device',
     'membership',
     'audit_event',
   ])
@@ -148,19 +144,13 @@ async function successful(response: Response) {
   });
   expect(Object.keys(body.data).sort()).toEqual(['token', 'user']);
   expect(response.headers.get('set-auth-token')).toBe(body.data.token);
-  const deviceToken = response.headers.get('set-device-token');
-  expect(deviceToken).toMatch(/^DEV-[a-f0-9]{64}$/);
+  expect(response.headers.has('set-device-token')).toBe(false);
   expect(response.headers.has('set-cookie')).toBe(false);
   expect(response.headers.get('cache-control')).toBe('no-store');
   const bound = await auth().api.getSession({
     headers: new Headers({ authorization: `Bearer ${body.data.token}` }),
   });
   expect(bound?.user.id).toBe(body.data.user.id);
-  const devices = await database.db.select().from(loginDevice);
-  expect(
-    devices.find((device) => device.id === bound?.session.deviceId)
-      ?.credentialHash,
-  ).toBe(hashDeviceToken(deviceToken as string));
   const [credentials] = await database.db
     .select()
     .from(account)
@@ -214,12 +204,12 @@ describe('SQLite 注册 HTTP 与事务（隔离文件及 SMTP 替身）', () => 
     expect(
       rows.find((row) => row.identifier === `sign-in-otp-${email}`)?.value,
     ).toMatch(/^[A-Za-z0-9_-]{43}:0$/);
-    for (const table of [user, account, session, loginDevice, auditEvent])
+    for (const table of [user, account, session, auditEvent])
       expect(await database.db.select().from(table)).toEqual([]);
     expect(JSON.stringify(await snapshot())).not.toContain(password);
     expect(vi.mocked(smtp.sendRegistrationCode).mock.calls[0]?.[0]).toBe(email);
   });
-  it('确认才创建普通账号、密码、绑定设备和两条成功审计', async () => {
+  it('确认才创建普通账号、密码、基础会话和注册成功审计', async () => {
     const otp = await issue();
     await successful(
       await confirm(
@@ -233,7 +223,7 @@ describe('SQLite 注册 HTTP 与事务（隔离文件及 SMTP 替身）', () => 
       (await database.db.select().from(auditEvent))
         .map((row) => row.eventType)
         .sort(),
-    ).toEqual(['session.device_logged_in', 'user.registered']);
+    ).toEqual(['user.registered']);
     expect(
       (await database.db.select().from(verification)).map(
         (row) => row.identifier,
@@ -310,13 +300,13 @@ describe('SQLite 注册 HTTP 与事务（隔离文件及 SMTP 替身）', () => 
     );
     await successful(await confirm(otp));
   });
-  it('并发确认与重放只有一次提交账号、密码、设备、会话和审计', async () => {
+  it('并发确认与重放只有一次提交账号、密码、基础会话和审计', async () => {
     const otp = await issue();
     const responses = await Promise.all([confirm(otp), confirm(otp)]);
     expect(responses.map((r) => r.status).sort()).toEqual([200, 409]);
-    for (const table of [user, account, loginDevice, session])
+    for (const table of [user, account, session])
       expect(await database.db.select().from(table)).toHaveLength(1);
-    expect(await database.db.select().from(auditEvent)).toHaveLength(2);
+    expect(await database.db.select().from(auditEvent)).toHaveLength(1);
     const before = await snapshot();
     expect((await confirm(otp)).status).toBe(409);
     expect(await snapshot()).toEqual(before);
@@ -472,46 +462,22 @@ describe('SQLite 注册 HTTP 与事务（隔离文件及 SMTP 替身）', () => 
       .where(eq(blockedEmailDomain.domain, 'example.test'));
     await successful(await confirm(otp));
   });
-  it('他人或未知设备秘密失败不消费正确 OTP，省略凭据后可重试', async () => {
+  it('旧设备请求头不参与注册或阻止正确 OTP', async () => {
     const otp = await issue();
-    const other = await legacy({
-      selectedEmail: 'other@example.test',
-      verified: true,
-    });
-    const token = `DEV-${'a'.repeat(64)}`;
-    await database.db
-      .insert(loginDevice)
-      .values({ userId: other, credentialHash: hashDeviceToken(token) });
-    const before = await snapshot();
-    const response = await confirm(otp, email, { 'x-device-token': token });
-    expect(response.status).toBe(403);
-    expectNoCredentials(response);
-    expect(await snapshot()).toEqual(before);
-    await successful(await confirm(otp));
+    await successful(await confirm(otp, email, { 'x-device-token': 'unused' }));
   });
-  it('本人设备凭据重用同设备，保留原登记和有效会员', async () => {
+  it('注册保留原账号的有效会员，不建立设备关联', async () => {
     const id = await legacy();
-    const token = `DEV-${'b'.repeat(64)}`;
-    const [device] = await database.db
-      .insert(loginDevice)
-      .values({ userId: id, credentialHash: hashDeviceToken(token) })
-      .returning();
     await database.db.insert(membership).values([
       { userId: id, plan: 'pro', expiresAt: new Date(Date.now() + 86400000) },
       { userId: id, plan: 'max', expiresAt: new Date(Date.now() + 86400000) },
       { userId: id, plan: 'lifetime' },
     ]);
-    const response = await confirm(await issue(), email, {
-      'x-device-token': token,
-    });
+    const response = await confirm(await issue());
     await successful(response);
-    expect(response.headers.get('set-device-token')).toBe(token);
-    expect((await database.db.select().from(loginDevice))[0]?.id).toBe(
-      device?.id,
-    );
     expect(await database.db.select().from(membership)).toHaveLength(3);
   });
-  it.each(['audit_event', 'account', 'login_device', 'session'])(
+  it.each(['audit_event', 'account', 'session'])(
     '%s 写入失败整笔回滚，修复后原验证码可重试',
     async (table) => {
       const otp = await issue();
@@ -579,11 +545,6 @@ describe('SQLite 注册 HTTP 与事务（隔离文件及 SMTP 替身）', () => 
     ['register', { email, password: 'short' }, {}],
     ['register', { email: 'invalid', password }, {}],
     ['verify-registration', { email, password, otp: '12345' }, {}],
-    [
-      'verify-registration',
-      { email, password, otp: '123456' },
-      { 'x-device-token': 'invalid' },
-    ],
   ])('参数校验拒绝 %s 的非法输入', async (path, body, headers) => {
     const response = await post(path, body, headers as Record<string, string>);
     expect(response.status).toBe(422);
@@ -688,24 +649,5 @@ describe('SQLite 注册 HTTP 与事务（隔离文件及 SMTP 替身）', () => 
     expect((await confirm('123456')).status).toBe(500);
     expect(await snapshot()).toEqual(before);
     expect(smtp.sendRegistrationCode).not.toHaveBeenCalled();
-  });
-  it('新会话设备最后复核超出验证码期限时回滚全部注册状态', async () => {
-    const otp = await issue();
-    const before = await snapshot();
-    const actual = Date.now();
-    const original = sqliteDevice.assertDeviceLoginSaved;
-    // 原复核完成后推进最终期限检查时钟。
-    vi.spyOn(sqliteDevice, 'assertDeviceLoginSaved').mockImplementationOnce(
-      async (...args) => {
-        await original(...args);
-        vi.spyOn(Date, 'now').mockReturnValue(actual + 601000);
-      },
-    );
-    const response = await confirm(otp);
-    vi.restoreAllMocks();
-    expect(response.status).toBe(410);
-    expectNoCredentials(response);
-    expect(await snapshot()).toEqual(before);
-    await successful(await confirm(otp));
   });
 });

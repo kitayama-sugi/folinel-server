@@ -17,14 +17,12 @@ import {
 import { auditRoutes } from '../audit';
 import { adminMembershipRoutes } from '../memberships';
 import { adminRedemptionRoutes } from '../redemption-codes';
-import { adminSessionRoutes } from './sessions';
 import { adminUserRoutes } from './users';
 
 export const adminRoutes = new Elysia({ prefix: '/api/admin/v1' })
   .use(adminAccess)
   .use(auditRoutes)
   .use(adminUserRoutes)
-  .use(adminSessionRoutes)
   .use(adminMembershipRoutes)
   .use(adminRedemptionRoutes)
   .get(

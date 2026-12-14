@@ -4,7 +4,6 @@ import {
   type toOpenAPISchema,
 } from '@elysia/openapi';
 import { authOpenApiSchema } from '../auth/config';
-import { DEVICE_TOKEN_PATTERN } from '../auth/login-devices';
 
 type DocumentPaths = NonNullable<
   NonNullable<ElysiaOpenAPIConfig['documentation']>['paths']
@@ -35,12 +34,12 @@ const authOperationCopy: Record<
   '/sign-in/email': {
     summary: 'POST /api/auth/sign-in/email',
     description:
-      '使用邮箱和密码登录。新安装省略 X-Device-Token，同设备重登复用此前保存的设备凭据。免费最多 2 台，有效 Pro 不限；超限拒绝新设备，同设备只保留新会话。事务提交后才返回 Cookie、set-auth-token 及 set-device-token，正文保持 Better Auth 原生契约。',
+      '使用邮箱和密码登录，不绑定设备或限制登录台数。事务提交后才返回 Cookie 和 set-auth-token，正文保持 Better Auth 原生契约；新的登录不撤销其他基础会话。',
   },
   '/get-session': {
     summary: 'GET /api/auth/get-session',
     description:
-      '使用 Bearer token 或原生 Cookie 查询当前登录用户和会话；未登录时返回空结果。未绑定旧会话需重登；Pro 到期后认证检查保留最近登录 2 台并撤销其余，续费不复活旧会话。',
+      '使用 Bearer token 或原生 Cookie 查询当前登录用户和基础会话；未登录时返回空结果。不要求设备关联，也不按会员状态清退会话。',
   },
   '/sign-out': {
     summary: 'POST /api/auth/sign-out',
@@ -197,23 +196,6 @@ const authPaths = Object.fromEntries(
             '库、数据库或提交失败，由项目边界脱敏处理，不回显参数或原始异常。',
           );
           if (path === '/sign-in/email') {
-            localized.parameters = [
-              ...(Array.isArray(localized.parameters)
-                ? localized.parameters
-                : []),
-              {
-                in: 'header',
-                name: 'X-Device-Token',
-                required: false,
-                description:
-                  '当前账号在本安装保存的设备凭据；新安装省略。仅此头能提交设备秘密，不能用公开设备 ID、角色或 Cookie 代替。',
-                schema: {
-                  type: 'string',
-                  pattern: DEVICE_TOKEN_PATTERN,
-                  writeOnly: true,
-                },
-              },
-            ];
             responses['200'] = {
               ...responses['200'],
               headers: {
@@ -221,33 +203,8 @@ const authPaths = Object.fromEntries(
                   description: 'Better Auth 官方签名 Bearer。',
                   schema: { type: 'string', minLength: 1 },
                 },
-                'set-device-token': {
-                  description:
-                    '已提交的安装凭据，客户端按账号安全保存，不能用于单独登录，不放入正文或日志。',
-                  schema: { type: 'string', pattern: DEVICE_TOKEN_PATTERN },
-                },
               },
             };
-            responses['409'] = {
-              description:
-                '免费账号已有 2 台其他有效登录设备，不自动挤掉旧设备。',
-              content: {
-                'application/json': {
-                  schema: {
-                    type: 'object',
-                    required: ['code', 'message'],
-                    properties: {
-                      code: { type: 'string', enum: ['DEVICE_LIMIT_REACHED'] },
-                      message: { type: 'string' },
-                    },
-                  },
-                },
-              },
-            };
-            responses['422'] = projectErrorDocument(
-              'INVALID_REQUEST',
-              '设备凭据请求头格式无效。',
-            );
           }
 
           return {
@@ -295,7 +252,6 @@ const authModelDescriptions: Record<
       ipAddress: '创建会话时记录的客户端 IP 地址。',
       userAgent: '创建会话时记录的客户端 User-Agent。',
       impersonatedBy: '来源于代登录时记录的操作者用户 ID。',
-      deviceId: '服务端登记的安装实例 ID，客户端不能用此公开 ID 伪造设备关联。',
     },
   },
   Account: {
@@ -394,7 +350,7 @@ export function createOpenApiPlugin({
         {
           name: '会员',
           description:
-            'Free／Pro 会员及 Pro 兑换码；Free 最多两台设备，有效 Pro 不限。响应不缓存，不开放支付。',
+            'Free／Pro／Pro+ 会员及兑换码。响应不缓存，不开放支付或设备台数限制。',
         },
       ],
     },

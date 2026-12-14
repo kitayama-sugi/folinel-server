@@ -1,21 +1,6 @@
 import { withHeaders } from '@elysia/openapi';
 import { t } from 'elysia';
-import { DEVICE_TOKEN_PATTERN } from '../../auth/device-policy';
 import { errorResponseModel } from '../../libs/error-model';
-
-export const registrationDeviceHeaders = t.Object(
-  {
-    'x-device-token': t.Optional(
-      t.String({
-        pattern: DEVICE_TOKEN_PATTERN,
-        writeOnly: true,
-        description:
-          '当前账号在本安装保存的设备凭据；新安装省略，不放进正文或日志。',
-      }),
-    ),
-  },
-  { additionalProperties: true },
-);
 
 export const registrationEmailModel = t.String({
   minLength: 1,
@@ -76,11 +61,6 @@ export const registrationVerificationResponses = {
     }),
     {
       'set-auth-token': t.String({ minLength: 1 }),
-      'set-device-token': t.String({
-        pattern: DEVICE_TOKEN_PATTERN,
-        description:
-          '事务提交后返回的设备凭据，仅响应头发布，客户端按账号安全保存供重登复用。',
-      }),
     },
   ),
   400: errorResponseModel(
@@ -94,14 +74,8 @@ export const registrationVerificationResponses = {
       t.Literal('EMAIL_DOMAIN_BLOCKED'),
       t.Literal('FORBIDDEN'),
       t.Literal('REGISTRATION_ATTEMPTS_EXCEEDED'),
-      t.Literal('DEVICE_CREDENTIAL_INVALID'),
     ]),
   ),
-  409: errorResponseModel(
-    t.Union([
-      t.Literal('EMAIL_ALREADY_REGISTERED'),
-      t.Literal('DEVICE_LIMIT_REACHED'),
-    ]),
-  ),
+  409: errorResponseModel(t.Union([t.Literal('EMAIL_ALREADY_REGISTERED')])),
   410: errorResponseModel(t.Union([t.Literal('REGISTRATION_CODE_EXPIRED')])),
 };

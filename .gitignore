@@ -162,3 +162,7 @@ vite.config.ts.timestamp-*
 # Python deployment checks
 __pycache__/
 *.py[cod]
+
+# Dart CRDT 构建产物
+apps/crdt_sync/build/
+apps/crdt_sync/bundle/

@@ -3,10 +3,7 @@ import { createApp } from '../src/app';
 import { db } from '../src/db/sqlite/runtime';
 import * as notifications from '../src/routes/sync-notifications/service';
 
-// 本文件只验证路由契约；完整设备授权与数据库行为另用显式隔离库验证。
-vi.mock('../src/plugins/device-access', () => ({
-  checkDeviceRequest: vi.fn().mockResolvedValue(undefined),
-}));
+// 本文件只验证路由契约；完整认证与数据库行为另用显式隔离库验证。
 const app = createApp(undefined, { docsEnabled: false });
 const endpoint = '/api/v1/account/sync-notifications';
 const bearer = { authorization: 'Bearer route-test' };

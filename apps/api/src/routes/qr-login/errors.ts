@@ -1,4 +1,3 @@
-import { DeviceLoginError } from '../../auth/device-policy';
 import { AccessRejected } from '../../auth/management-policy';
 
 export const qrErrors = {
@@ -12,11 +11,6 @@ export const qrErrors = {
   QR_LOGIN_DENIED: [403, '已取消此次桌面登录。'],
   QR_LOGIN_APPROVAL_INVALID: [403, '手机授权已失效，请重新扫码。'],
   QR_LOGIN_PROCESSED: [409, '请先查看登录请求；已处理的请求不能再次确认。'],
-  DEVICE_LIMIT_REACHED: [
-    409,
-    '当前账号最多同时登录 2 台设备，请先退出已有设备。',
-  ],
-  DEVICE_CREDENTIAL_INVALID: [403, '设备凭据无效，请检查当前账号的设备凭据。'],
   RATE_LIMITED: [429, '请求过于频繁，请稍后重试。'],
 } as const;
 export class QrLoginError extends Error {
@@ -33,19 +27,9 @@ export function qrKnownError(error: unknown): QrLoginError | undefined {
     return new QrLoginError(
       error.status === 'unauthorized' ? 'UNAUTHORIZED' : 'FORBIDDEN',
     );
-  if (error instanceof DeviceLoginError)
-    return new QrLoginError(
-      error.reason === 'limit'
-        ? 'DEVICE_LIMIT_REACHED'
-        : error.reason === 'credential'
-          ? 'DEVICE_CREDENTIAL_INVALID'
-          : 'INVALID_REQUEST',
-    );
   return undefined;
 }
-export async function qrResponse<T>(
-  operation: () => Promise<{ data: T; deviceToken?: string }>,
-) {
+export async function qrResponse<T>(operation: () => Promise<{ data: T }>) {
   try {
     const result = await operation();
     return Response.json(
@@ -53,12 +37,6 @@ export async function qrResponse<T>(
       {
         headers: {
           'cache-control': 'no-store',
-          ...(result.deviceToken
-            ? {
-                'set-device-token': result.deviceToken,
-                'access-control-expose-headers': 'set-device-token',
-              }
-            : {}),
         },
       },
     );

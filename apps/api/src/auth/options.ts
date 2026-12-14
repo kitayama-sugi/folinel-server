@@ -20,10 +20,10 @@ export type SessionCreateHook = NonNullable<
   NonNullable<SessionHooks['create']>['before']
 >;
 
-// 项目共用同一认证规则；会话创建 hook 必须由实际调用方显式提供。
+// 项目共用同一认证规则，基础会话由 Better Auth 创建。
 export function createAuthOptions(input: {
   database: ReturnType<typeof drizzleAdapter>;
-  beforeSessionCreate: SessionCreateHook;
+  beforeSessionCreate?: SessionCreateHook;
 }) {
   const secret = process.env.BETTER_AUTH_SECRET;
   const baseURL = process.env.BETTER_AUTH_URL;
@@ -58,16 +58,17 @@ export function createAuthOptions(input: {
     },
     session: {
       cookieCache: { enabled: false },
-      additionalFields: {
-        deviceId: { type: 'string', required: false, input: false },
-      },
     },
     databaseHooks: {
-      session: {
-        create: {
-          before: input.beforeSessionCreate,
-        },
-      },
+      ...(input.beforeSessionCreate
+        ? {
+            session: {
+              create: {
+                before: input.beforeSessionCreate,
+              },
+            },
+          }
+        : {}),
       user: {
         update: {
           before: async (record, context) => {
