@@ -14,7 +14,7 @@ tar --exclude='node_modules' --exclude='data' --exclude='.env' --exclude='.env.*
 cp -a apps/admin/dist "$target/apps/admin/"
 cp apps/admin/package.json "$target/apps/admin/"
 cp -a apps/crdt_sync/build/cli/linux_x64/bundle "$target/apps/crdt_sync/"
-cp -a deploy "$target/"
+tar --exclude='__pycache__' -cf - deploy | tar -xf - -C "$target"
 install -m 0755 "$(command -v bun)" "$target/bun"
 printf 'folinel-release-v1\n' > "$target/.folinel-managed-release"
 (cd "$target" && ./bun install --frozen-lockfile --production --filter @folinel/api)

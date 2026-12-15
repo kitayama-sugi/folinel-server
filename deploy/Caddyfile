@@ -13,10 +13,7 @@
 		}
 		reverse_proxy 127.0.0.1:8790
 	}
-	@apiJson {
-		path /api/*
-		not path /api/v1/account/sync-notifications/stream
-	}
+	@apiJson path /api/*
 	encode @apiJson gzip {
 		minimum_length 512
 		match {

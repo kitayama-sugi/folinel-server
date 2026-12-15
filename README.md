@@ -15,8 +15,10 @@ bun run lint
 bun run test
 bun run api:generate
 bun run build
-(cd packages/folinel_crdt && dart pub get --enforce-lockfile && dart test)
+(cd packages/folinel_crdt && dart pub get --enforce-lockfile && dart analyze && dart test)
 (cd apps/crdt_sync && dart pub get --enforce-lockfile && dart analyze && dart test)
+bash deploy/tests/test-release-guards.sh
+python3 -m unittest discover -s deploy/tests
 ```
 
 API 使用 Bun 1.4.4；Dart 服务需要 Dart 3.14.0+。Flutter 项目通过路径依赖复用 `packages/folinel_crdt`，客户端和服务端必须保持同版本定义。测试创建临时库，不发送真实邮件。
@@ -25,9 +27,14 @@ API 使用 Bun 1.4.4；Dart 服务需要 Dart 3.14.0+。Flutter 项目通过路�
 
 - 客户端按源站和用户隔离本机数据库。正文、文件夹、标签、归类、划线、想法和阅读位置先在本机保存，再通过 HTTP 推拉同步；SSE 通知唤醒其他客户端拉取，断线恢复后补齐。
 - Drift 阅读表与 CRDT 二进制日志在同一事务保存；远端合并后更新查询投影。CRDT 的变化和协议快照属于当前同步数据，不是导出的备份。
+- 服务端每个内容库的增量超过 500 条时，将较早的变更合入快照，优先保留本批新变更。每次压缩最多保留 128 条、合计不超过 4 MiB 的增量数据。已覆盖快照版本的客户端只拉取缺失的增量；其余客户端先补快照，再拉后续变更。快照和增量一起提交，重启后沿用相同的同步进度。
 - 相同文章、起止位置及原引文的划线共用稳定身份。想法按设备保存时间取值，补传／重试不更新时间；设备时钟偏差会影响顺序。
 - `GET /api/v1/account/library/crdt-access` 返回本人 `ownerId` 与 `libraryId`。同步入口为 `/api/v1/account/library/crdt/push`、`/pull` 和 `/events`，Bearer 只放请求头，不放 URL；客户端不能选其它账号的文档。
-- 每个前台客户端保留一条 SSE，手动同步复用它。服务端监听实际网络连接的 EOF／错误，断开和写入超时会释放连接名额；同账号最多 16 条、全局最多 512 条活动 SSE 属于资源保护，不是登录设备额度。达到上限返回 429，客户端等待退避后恢复，不清除内容或退出账号。
+- HTTP 推拉独立完成同步。已知服务器版本时，本地编辑直接上传；回执包含本机尚未应用的版本时再补拉。HTTP 请求失败保留本机修改并按指数退避重试，SSE 握手和断线不阻塞上传。
+- 客户端为每个同步服务实例在内存中生成随机 UUID，通过可选请求头 `x-folinel-sync-client` 关联 Push 和 SSE。写入成功且内容改变后，仅跳过同一内容库中唯一匹配的连接；标识缺失、无效或重复时仍通知所有连接。标识不落库、不参与鉴权，不需要设备绑定或协议升级。
+- 每个前台客户端最多保留一条 SSE，手动同步复用健康连接。服务端监听实际网络连接的 EOF／错误，断开和写入超时会释放连接名额；同账号最多 16 条、全局最多 512 条活动 SSE 属于资源保护，不是登录设备额度。SSE 返回 429 不影响账号和 HTTP 推拉。连续 3 次通知连接失败后，客户端每隔 5 分钟尝试重连，前台每 3 分钟通过 HTTP 补拉；重新连接时立即补拉并停止轮询。
+- 同步服务最多保留 64 个空闲文档，按最近访问顺序淘汰，空闲超过 10 分钟卸载。快照、增量和下载分片缓存合计按 96 MiB 原始载荷估算，超出预算的单库请求结束即卸载，不删除 SQLite 数据。这个预算不等于进程内存上限。推拉最多同时处理 16 个请求，单库读写队列含执行中最多 4 个；未完成上传最多 64 个、合计 160 MiB，单对象最多 128 MiB。临时满载返回 429，单对象过大返回 413。
+- 旧 `/api/v1/account/sync-notifications` 及其事件流已下线，历史迁移表保留。同步更新只使用 CRDT 的 `/events`。
 
 ## 部署
 
@@ -54,7 +61,11 @@ BETTER_AUTH_URL=https://api.whispera.ink
 BETTER_AUTH_TRUSTED_ORIGINS=https://admin.whispera.ink
 ```
 
-首次部署执行 `bash deploy/systemd.sh new`；正常更新执行 `bash deploy/systemd.sh existing`。先构建后台及 Dart bundle，再停服切换。也可在匹配 Linux x64 的构建机运行 `bash deploy/build-release.sh /绝对路径/新发布目录`，上传完整产物后通过 `FOLINEL_RELEASE_DIR=/opt/folinel/releases/版本` 指定。
+首次部署执行 `bash deploy/systemd.sh new`，账号库、内容库和 SQLite 旁文件必须都不存在。正常更新执行 `bash deploy/systemd.sh existing`，先检查两库文件、完整性和版本，再停服复核，按需显式升级账号库。内容库只允许已知版本，服务启动不建库、不迁移。新装和重建由脚本显式执行内容库 `init`。不要用 `new` 或 `reset` 修复更新失败。
+
+先构建后台及 Dart bundle，再停服切换。也可在匹配 Linux x64 的构建机运行 `bash deploy/build-release.sh /绝对路径/新发布目录`，上传完整产物后通过 `FOLINEL_RELEASE_DIR=/opt/folinel/releases/版本` 指定。服务器有 Caddy 时可先执行 `python3 deploy/tests/proxy-smoke.py /绝对路径/新发布目录`，仅在回环地址使用临时数据库测试推拉和 SSE。
+
+正常更新时，若原双服务在运行、原发布目录受管、账号库无需升级且两库复检通过，切换失败会尝试恢复原链接与服务配置，并检查两个健康接口。命令仍以失败退出。涉及迁移、重建或检查失败时不自动回退，需人工核对当前版本与两库后再启动兼容版本。
 
 **开发期彻底重建：**已经确认旧数据无需保留时才执行：
 
@@ -81,3 +92,5 @@ curl -fsSI https://admin.whispera.ink/
 ```
 
 `folinel.service` 保存账号数据，`folinel-crdt.service` 在 `127.0.0.1:8790` 保存 `/var/lib/folinel-crdt/library.sqlite`。新 Flutter 客户端须同时发布，旧 Turso 客户端不兼容。更新后检查两个服务及后台登录；日志不应包含 Bearer、正文或 AI 输入。
+
+两个服务每分钟向 journald 输出一条聚合 JSON，不开放指标接口。用 `journalctl -u folinel -u folinel-crdt --since '10 min ago' -g '_metrics' -o cat` 查看。`rssBytes`、等待数、活动请求或连接和空闲缓存为瞬时值；请求数、累计耗时、排队时间、容量拒绝数和拉取页数／未压缩 JSON 字节数从进程启动起累计。两次采样的 `waitUs` 差值除以 `started` 差值得到平均排队微秒数，`syncElapsedUs` 与 `syncRequests` 同理。混合快照与增量的旧格式拉取计为快照页，空拉取不计下载页数。

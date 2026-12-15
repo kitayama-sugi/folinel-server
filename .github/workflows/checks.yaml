@@ -1,4 +1,4 @@
-name: 类型、Lint、API 测试及构建
+name: API、后台、CRDT 和部署验证
 
 on:
   push:
@@ -17,7 +17,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:
@@ -29,19 +29,34 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.4.4'
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: '3.14.3'
+      - name: 验证 CRDT 共享包和服务
+        run: |
+          for package in packages/folinel_crdt apps/crdt_sync; do
+            (cd "$package" && dart pub get --enforce-lockfile && dart analyze --fatal-infos && dart test)
+          done
+      - run: python3 -m unittest discover -s deploy/tests
+      - run: bash deploy/tests/test-release-guards.sh
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun run lint
       - run: bun run test
       - run: bun run api:generate
-      - run: bun run build
+      - name: 构建 API、后台和 Dart CLI 原生 bundle
+        run: bash deploy/build-release.sh "$RUNNER_TEMP/folinel-release"
       - name: 在一次性 Ubuntu runner 验证 systemd 新装与已有库接管
         shell: bash
         run: |
           set -euo pipefail
-          deploy() { sudo env "PATH=$PATH" bash deploy/systemd.sh "$1"; }
+          release=/opt/folinel/releases/ci-new
+          sudo mkdir -p /opt/folinel/releases
+          sudo cp -a "$RUNNER_TEMP/folinel-release" "$release"
+          deploy() { sudo env "FOLINEL_RELEASE_DIR=$release" bash deploy/systemd.sh "$1"; }
           test ! -e /etc/folinel/api.env
           test ! -e /var/lib/folinel/folinel.sqlite
+          test ! -e /var/lib/folinel-crdt/library.sqlite
           deploy config
           before=$(sudo sha256sum /etc/folinel/api.env)
           deploy config
@@ -51,18 +66,32 @@ jobs:
             -e 's|^BETTER_AUTH_TRUSTED_ORIGINS=.*|BETTER_AUTH_TRUSTED_ORIGINS=https://admin.folinel.test|' /etc/folinel/api.env
           if deploy existing; then exit 1; fi
           deploy new
-          systemctl is-enabled --quiet folinel.service
-          test "$(ps -o user= -p "$(systemctl show -p MainPID --value folinel.service)" | xargs)" = folinel
+          for unit in folinel.service folinel-crdt.service; do
+            systemctl is-enabled --quiet "$unit"
+            test "$(ps -o user= -p "$(systemctl show -p MainPID --value "$unit")" | xargs)" = folinel
+          done
           sudo -u nobody test -r /opt/folinel/current/apps/admin/dist/index.html
           if deploy new; then exit 1; fi
+          release=/opt/folinel/releases/ci-existing
+          sudo cp -a "$RUNNER_TEMP/folinel-release" "$release"
+          pid=$(systemctl show -p MainPID --value folinel-crdt.service)
+          db=/var/lib/folinel-crdt/library.sqlite
+          sudo mv "$db" "$db.hold"
+          if deploy existing; then exit 1; fi
+          sudo test ! -e "$db"
+          sudo mv "$db.hold" "$db"
+          test "$pid" = "$(systemctl show -p MainPID --value folinel-crdt.service)"
           deploy existing
+          test "$(readlink -f /opt/folinel/current)" = "$release"
           curl -fsS http://127.0.0.1:8787/health
+          curl -fsS http://127.0.0.1:8790/health
       - name: 通过本地 Caddy 验证官网、跳转、管理后台与 API
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y caddy
+          python3 deploy/tests/proxy-smoke.py /opt/folinel/current
           sudo install -d /srv/folinel/site
           echo 'Folinel CI website' | sudo tee /srv/folinel/site/index.html >/dev/null
           export XDG_DATA_HOME="$RUNNER_TEMP/caddy-data" XDG_CONFIG_HOME="$RUNNER_TEMP/caddy-config"
@@ -89,6 +118,13 @@ jobs:
           visit -f https://api.folinel.test/health | grep -q '"status":"ok"'
           visit -f https://folinel.test/health | grep -q '"status":"ok"'
           test "$(visit -o /dev/null -w '%{http_code}' https://admin.folinel.test/api/admin/v1/me)" = 401
+          test "$(visit -o /dev/null -w '%{http_code}' https://api.folinel.test/api/v1/account/sync-notifications)" = 404
+          for domain in api.folinel.test admin.folinel.test folinel.test; do
+            crdt="https://$domain/api/v1/account/library/crdt"
+            test "$(visit -o /dev/null -w '%{http_code}' "$crdt/events")" = 401
+            test "$(visit --json '{}' -o /dev/null -w '%{http_code}' "$crdt/pull")" = 401
+            test "$(visit --json '{}' -o /dev/null -w '%{http_code}' "$crdt/push")" = 401
+          done
           login_status() {
             visit -o /dev/null -w '%{http_code}' -H "Origin: $1" \
               --json '{"email":"missing@example.test","password":"ci-test-only"}' \

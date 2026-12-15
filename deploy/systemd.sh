@@ -9,7 +9,10 @@ config=/etc/folinel/api.env
 data=/var/lib/folinel
 database=$data/folinel.sqlite
 content=/var/lib/folinel-crdt
+library=$content/library.sqlite
 base=/opt/folinel
+units=/etc/systemd/system
+source "$repo/deploy/release-guards.sh"
 getent group folinel >/dev/null || groupadd --system folinel
 id -u folinel >/dev/null 2>&1 || useradd --system --gid folinel --home-dir "$data" --no-create-home --shell /usr/sbin/nologin folinel
 if [[ $mode == config ]]; then
@@ -31,15 +34,32 @@ fi
 install -d -m 0755 "$base" "$base/releases"
 exec 9>"$base/deploy.lock"
 flock -n 9 || fail '另一次部署正在运行。'
-release=${FOLINEL_RELEASE_DIR:-$base/releases/$(date -u +%Y%m%d%H%M%S)-crdt}
+release=${FOLINEL_RELEASE_DIR:-$base/releases/$(date -u +%Y%m%d%H%M%S)-crdt-$$}
 if [[ -z ${FOLINEL_RELEASE_DIR:-} ]]; then bash "$repo/deploy/build-release.sh" "$release"; fi
 [[ -f $release/.folinel-managed-release && -x $release/bun && -x $release/apps/crdt_sync/bundle/bin/crdt_sync && -s $release/apps/admin/dist/index.html ]] || fail '发布产物不完整，未停服。'
+[[ -f $release/apps/api/src/index.ts && -s $release/deploy/folinel.service && -s $release/deploy/folinel-crdt.service ]] || fail '缺少 API 或服务配置，未停服。'
 run_api() { runuser -u folinel -- env -i HOME="$data" PATH=/usr/bin:/bin NODE_ENV=production "$release/bun" --env-file="$config" "$@"; }
+run_crdt() { runuser -u folinel -- env -i HOME="$content" PATH=/usr/bin:/bin CRDT_DATABASE_PATH="$library" "$release/apps/crdt_sync/bundle/bin/crdt_sync" "$@"; }
 cd "$release/apps/api"
 run_api -e 'if(process.env.SQLITE_DATABASE_PATH!=="/var/lib/folinel/folinel.sqlite")process.exit(1)' || fail '数据库路径必须是 /var/lib/folinel/folinel.sqlite。'
 run_api -e 'if((process.env.BETTER_AUTH_SECRET?.length??0)<32)process.exit(1)' || fail '认证密钥无效。'
-if [[ $mode == new ]]; then [[ ! -e $database ]] || fail '账号库已存在，拒绝覆盖。'; fi
-if [[ $mode == existing ]]; then [[ -f $database && ! -L $database ]] || fail '未找到当前账号库。'; fi
+if [[ $mode == new ]]; then check_files new "$database" "$library" || fail '账号库、内容库或旁文件已存在，拒绝覆盖。'; fi
+rollback=no
+stopping=no
+previous=$(readlink -e "$base/current" || true)
+saved=$(mktemp -d)
+trap finish_deploy EXIT
+trap 'exit 1' INT TERM HUP
+if [[ $mode == existing ]]; then
+  state=$(check_existing) || fail '账号库或内容库预检失败，未停服。'
+  [[ $state == pending || $state == current ]] || fail '无法确认数据库版本，未停服。'
+  if [[ $state == current && -L $base/current && -f $previous/.folinel-managed-release ]] &&
+      systemctl is-active --quiet folinel.service && systemctl is-active --quiet folinel-crdt.service; then
+    cp "$units/folinel.service" "$units/folinel-crdt.service" "$saved/"
+    rollback=yes
+  fi
+fi
+stopping=yes
 for unit in folinel-crdt.service folinel-turso.service folinel.service; do
   if systemctl cat "$unit" >/dev/null 2>&1; then systemctl stop "$unit"; fi
 done
@@ -48,17 +68,19 @@ if [[ $mode == reset ]]; then
   python3 "$repo/deploy/reset-data.py"
 fi
 install -d -m 0700 -o folinel -g folinel "$data" "$content"
-if [[ $mode == existing ]]; then run_api scripts/upgrade-sqlite.ts; else run_api scripts/init-sqlite.ts; fi
+if [[ $mode == existing ]]; then
+  [[ $(check_existing) == "$state" ]] || fail '停服后数据库状态发生变化。'
+  if [[ $state == pending ]]; then run_api scripts/upgrade-sqlite.ts; fi
+else
+  check_files new "$database" "$library" || fail '存在残留数据库文件，拒绝初始化。'
+  run_api scripts/init-sqlite.ts
+  run_crdt init
+fi
 ln -sfnT "$release" "$base/current"
-install -m 0644 "$repo/deploy/folinel.service" /etc/systemd/system/folinel.service
-install -m 0644 "$repo/deploy/folinel-crdt.service" /etc/systemd/system/folinel-crdt.service
+install -m 0644 "$release/deploy/folinel.service" "$release/deploy/folinel-crdt.service" "$units/"
 systemctl disable folinel-turso.service 2>/dev/null || true
 systemctl daemon-reload
 systemctl enable --now folinel.service folinel-crdt.service
-for ((attempt=0; attempt<20; attempt++)); do
-  if curl -fsS http://127.0.0.1:8787/health >/dev/null 2>&1 && curl -fsS http://127.0.0.1:8790/health >/dev/null 2>&1; then break; fi
-  sleep 1
-done
-curl -fsS http://127.0.0.1:8787/health
-curl -fsS http://127.0.0.1:8790/health
+wait_healthy || fail '双服务健康检查失败。'
+stopping=no
 echo 'Folinel API 与 CRDT 已启动；请发布同版本 Caddy 配置和 Flutter 客户端。'
