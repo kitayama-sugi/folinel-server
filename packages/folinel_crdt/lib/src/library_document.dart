@@ -1,9 +1,61 @@
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:crdt_lf/crdt_lf.dart';
 
 typedef LibraryState = Map<String, dynamic>;
 typedef LibraryEvent = Map<String, dynamic>;
+
+// 快照仍是扁平 JSON。重放只复制两层目录和命中的小分桶，旧聚合值保持可读。
+final class _LibraryRows extends UnmodifiableMapBase<String, dynamic> {
+  _LibraryRows(this._groups, this.length);
+
+  factory _LibraryRows.from(LibraryState state) {
+    final groups = List.generate(
+      32,
+      (_) => List<LibraryState?>.filled(32, null),
+    );
+    state.forEach((key, row) {
+      final hash = key.hashCode;
+      (groups[hash >> 5 & 31][hash & 31] ??= {})[key] = row;
+    });
+    return _LibraryRows(groups, state.length);
+  }
+
+  final List<List<LibraryState?>> _groups;
+  @override
+  final int length;
+
+  _LibraryRows put(String key, LibraryState row) {
+    final hash = key.hashCode;
+    final group = hash >> 5 & 31;
+    final slot = hash & 31;
+    final groups = _groups.toList(growable: false);
+    final buckets = groups[group] = groups[group].toList(growable: false);
+    final old = buckets[slot];
+    buckets[slot] = {...?old, key: row};
+    return _LibraryRows(
+      groups,
+      length + (old?.containsKey(key) == true ? 0 : 1),
+    );
+  }
+
+  @override
+  dynamic operator [](Object? key) {
+    if (key is! String) return null;
+    final hash = key.hashCode;
+    return _groups[hash >> 5 & 31][hash & 31]?[key];
+  }
+
+  @override
+  Iterable<String> get keys sync* {
+    for (final group in _groups) {
+      for (final bucket in group) {
+        if (bucket != null) yield* bucket.keys;
+      }
+    }
+  }
+}
 
 /// 内容表的稳定主键。字段使用 SQLite 的存储格式，不同步本机缓存、AI 或设置。
 const libraryKeys = <String, List<String>>{
@@ -48,7 +100,7 @@ final class LibraryDefinition
   @override
   String get handlerType => 'folinel.library';
   @override
-  LibraryState initial(String id) => {};
+  LibraryState initial(String id) => _LibraryRows.from(const {});
   @override
   ValueCodec<LibraryEvent> get eventCodec => const JsonValueCodec();
   @override
@@ -91,7 +143,8 @@ final class LibraryDefinition
         assign(entry.key, entry.value);
       }
     }
-    return {...state, key: next};
+    final rows = state is _LibraryRows ? state : _LibraryRows.from(state);
+    return rows.put(key, next);
   }
 }
 

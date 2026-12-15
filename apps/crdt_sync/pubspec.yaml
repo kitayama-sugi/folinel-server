@@ -14,6 +14,7 @@ dependencies:
   folinel_crdt:
     path: ../../packages/folinel_crdt
   http: ^1.6.0
+  sqlite3: 3.9.3
 
 executables:
   crdt_sync:

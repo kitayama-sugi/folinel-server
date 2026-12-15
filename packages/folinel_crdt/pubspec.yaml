@@ -10,6 +10,7 @@ environment:
 # Add regular dependencies here.
 dependencies:
   crdt_lf: 5.5.0
+  crypto: ^3.0.8
 
 dev_dependencies:
   lints: ^6.0.0

@@ -8,14 +8,32 @@ import 'package:crdt_lf_sqlite/crdt_lf_sqlite.dart';
 import 'package:folinel_crdt/folinel_crdt.dart';
 import 'package:http/http.dart' as http;
 
+import 'src/database.dart';
+import 'src/document_queue.dart';
 import 'src/sse_hub.dart';
 
 typedef Authorize = Future<String?> Function(String bearer);
 
 const _maxBodyBytes = 32 * 1024 * 1024;
+const _maxInflightBytes = 64 * 1024 * 1024;
+const _maxUploadsBytes = 160 * 1024 * 1024;
+const _compactAfter = 500;
+const _retainChanges = 128;
+const _retainBytes = 4 * 1024 * 1024;
 const _idleDuration = Duration(minutes: 10);
 const _defaultAuthCacheTtl = Duration(minutes: 3);
 const _maxAuthCacheEntries = 2048;
+
+final _clientIdPattern = RegExp(
+  r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+);
+
+String? _syncClientId(HttpRequest request) {
+  final values = request.headers[syncClientHeader];
+  if (values == null || values.length != 1) return null;
+  final id = values.single;
+  return id.length == 36 && _clientIdPattern.hasMatch(id) ? id : null;
+}
 
 /// 官方 CRDT HTTP + SSE 服务端：
 /// /push 和 /pull 负责数据同步，/events 通过 SSE 推送轻量更新通知。
@@ -27,6 +45,35 @@ class CrdtServer {
   final SseHub _sse;
   final HttpServer _http;
   final http.Client? _client;
+  final _uploads = <(String, String), SyncAssembly>{};
+  final _expiry = <(String, String), Timer>{};
+  int _uploadBytes = 0;
+  int _bodyBytes = 0;
+  int _activeSync = 0;
+  int _requests = 0;
+  int _elapsedUs = 0;
+  int _busy = 0;
+  int _snapshotPages = 0;
+  int _snapshotBytes = 0;
+  int _deltaPages = 0;
+  int _deltaBytes = 0;
+
+  Map<String, int> get metrics => {
+    'rssBytes': ProcessInfo.currentRss,
+    'sseActive': _sse.active,
+    'idleDocuments': _store._entries.length,
+    'idleBytesEstimated': _store._bytes,
+    'cacheMisses': _store._misses,
+    'uploadBytes': _uploadBytes,
+    'syncActive': _activeSync,
+    'syncRequests': _requests,
+    'syncElapsedUs': _elapsedUs,
+    'syncBusy': _busy,
+    'snapshotPages': _snapshotPages,
+    'snapshotJsonBytes': _snapshotBytes,
+    'deltaPages': _deltaPages,
+    'deltaJsonBytes': _deltaBytes,
+  };
 
   int get port => _http.port;
 
@@ -36,9 +83,14 @@ class CrdtServer {
     int port = 8790,
     Authorize? authorize,
     Duration authCacheTtl = _defaultAuthCacheTtl,
+    int maxCachedDocuments = 64,
+    int maxCachedBytes = 96 * 1024 * 1024,
   }) async {
-    final backend = CRDTSqlite.open(path);
-    final store = _DocumentStore(backend);
+    if (maxCachedDocuments < 0 || maxCachedBytes < 0) {
+      throw ArgumentError('缓存上限不能为负数');
+    }
+    final backend = openContentDatabase(path);
+    final store = _DocumentStore(backend, maxCachedDocuments, maxCachedBytes);
     final sse = SseHub();
     final client = authorize == null ? http.Client() : null;
     final authCache = <String, ({String libraryId, DateTime expiresAt})>{};
@@ -103,6 +155,7 @@ class CrdtServer {
   }
 
   Future<void> _handle(HttpRequest request, Authorize verify) async {
+    Stopwatch? sync;
     try {
       final path = request.uri.path;
       if (path == '/health' && request.method == 'GET') {
@@ -130,6 +183,11 @@ class CrdtServer {
         });
         return;
       }
+      if (request.method == 'POST' && !path.endsWith('/events')) {
+        if (_activeSync >= 16) throw const SyncBusy();
+        _activeSync++;
+        sync = Stopwatch()..start();
+      }
       final bearer =
           request.headers.value(HttpHeaders.authorizationHeader) ?? '';
       final libraryId = await verify(bearer);
@@ -156,28 +214,98 @@ class CrdtServer {
       }
       request.response.statusCode = HttpStatus.methodNotAllowed;
       await request.response.close();
+    } on SyncBusy {
+      _busy++;
+      await _safeStatus(request.response, HttpStatus.tooManyRequests);
     } on _PayloadTooLarge {
       await _safeStatus(request.response, HttpStatus.requestEntityTooLarge);
     } on FormatException {
       await _safeStatus(request.response, HttpStatus.badRequest);
     } catch (_) {
       await _safeStatus(request.response, HttpStatus.serviceUnavailable);
+    } finally {
+      if (sync != null) {
+        _activeSync--;
+        _requests++;
+        _elapsedUs += sync.elapsedMicroseconds;
+      }
     }
   }
 
   Future<void> _handlePush(HttpRequest request, String libraryId) async {
     final json = await _readJsonBody(request);
+    final chunk = json['chunk'];
+    if (chunk != null) {
+      if (chunk is! Map<String, Object?> || json.length != 1) {
+        throw const FormatException('分片无效');
+      }
+      final completed = _acceptChunk(libraryId, chunk);
+      if (completed == null) {
+        final upload = _uploads[(libraryId, chunk['digest'] as String)]!;
+        await _writeJson(request.response, HttpStatus.ok, {
+          'nextOffset': upload.length,
+        });
+        return;
+      }
+      if (chunk['kind'] == 'snapshot') {
+        return _commit(request, libraryId, Snapshot.fromBytes(completed), []);
+      }
+      return _commit(request, libraryId, null, [Change.fromBytes(completed)]);
+    }
     final payload = decodePushRequest(json);
-    final result = await _store.withDocument(libraryId, (doc) async {
-      final before = base64Encode(doc.getVersionVector().toBytes());
-      final beforeSnapshot = doc.snapshot?.id;
-      doc.import(snapshot: payload.snapshot, changes: payload.changes);
-      final after = base64Encode(doc.getVersionVector().toBytes());
-      final changed = before != after || beforeSnapshot != doc.snapshot?.id;
-      return (versionVector: doc.getVersionVector(), changed: changed);
-    });
+    await _commit(request, libraryId, payload.snapshot, payload.changes);
+  }
+
+  // 不预分配声明的总长度；只缓存已收到的字节。断流后可重发首片查询断点。
+  Uint8List? _acceptChunk(String libraryId, Map<String, Object?> chunk) {
+    final digest = chunk['digest'],
+        total = chunk['total'],
+        offset = chunk['offset'];
+    if (digest is! String || total is! int || offset is! int) {
+      throw const FormatException('分片无效');
+    }
+    if (total > 128 * 1024 * 1024) throw const _PayloadTooLarge();
+    final key = (libraryId, digest);
+    final upload = _uploads[key] ?? SyncAssembly();
+    if (offset >= 0 && offset < upload.length) return null;
+    final previous = upload.length;
+    if (_uploadBytes + syncChunkBytes > _maxUploadsBytes ||
+        (previous == 0 && _uploads.length >= 64)) {
+      throw const SyncBusy();
+    }
+    void remove() {
+      _expiry.remove(key)?.cancel();
+      _uploadBytes -= _uploads.remove(key)?.length ?? 0;
+    }
+
+    try {
+      final bytes = upload.add(chunk);
+      if (bytes != null) {
+        remove();
+        return bytes;
+      }
+      _uploads[key] = upload;
+      _expiry.remove(key)?.cancel();
+      _expiry[key] = Timer(_idleDuration, remove);
+      return null;
+    } catch (_) {
+      if (upload.length == 0) remove();
+      rethrow;
+    } finally {
+      // 完成或摘要校验失败时，add 已经取走缓冲区。
+      _uploadBytes += upload.length - previous;
+    }
+  }
+
+  Future<void> _commit(
+    HttpRequest request,
+    String libraryId,
+    Snapshot? snapshot,
+    List<Change> changes,
+  ) async {
+    final result = await _store.push(libraryId, snapshot, changes);
     if (result.changed) {
-      _sse.notify(libraryId);
+      _sse.notify(libraryId, sender: _syncClientId(request));
     }
     await _writeJson(
       request.response,
@@ -191,32 +319,27 @@ class CrdtServer {
 
   Future<void> _handlePull(HttpRequest request, String libraryId) async {
     final json = await _readJsonBody(request);
-    final clientVector = decodePullRequest(json);
-    final result = await _store.withDocument(libraryId, (doc) async {
-      final serverVector = doc.getVersionVector();
-      final changes = doc.exportChangesNewerThan(clientVector);
-      final snapshot = doc.snapshot;
-      final includeSnapshot = snapshot != null && clientVector.entries.isEmpty;
-      return (
-        versionVector: serverVector,
-        changes: changes,
-        snapshot: includeSnapshot ? snapshot : null,
-      );
-    });
-    await _writeJson(
-      request.response,
-      HttpStatus.ok,
-      encodePullResponse(
-        versionVector: result.versionVector,
-        changes: result.changes,
-        snapshot: result.snapshot,
-      ),
-    );
+    final result = await _store.pull(libraryId, json);
+    final size = await _writeJson(request.response, HttpStatus.ok, result);
+    final chunk = result['chunk'];
+    if (result['snapshot'] != null ||
+        (chunk is Map && chunk['kind'] == 'snapshot')) {
+      _snapshotPages++;
+      _snapshotBytes += size;
+    } else if (result['chunk'] != null ||
+        (result['changes'] as List).isNotEmpty) {
+      _deltaPages++;
+      _deltaBytes += size;
+    }
   }
 
   Future<void> _handleEvents(HttpRequest request, String libraryId) async {
     final response = request.response;
-    final client = _sse.acquire(libraryId, response);
+    final client = _sse.acquire(
+      libraryId,
+      response,
+      clientId: _syncClientId(request),
+    );
     if (client == null) {
       request.response.statusCode = HttpStatus.tooManyRequests;
       await request.response.close();
@@ -246,11 +369,19 @@ class CrdtServer {
         ? gzip.decoder.bind(request)
         : request;
     final builder = BytesBuilder(copy: false);
-    await for (final chunk in stream) {
-      if (builder.length + chunk.length > _maxBodyBytes) {
-        throw const _PayloadTooLarge();
+    try {
+      await for (final chunk in stream.timeout(const Duration(seconds: 30))) {
+        if (builder.length + chunk.length > _maxBodyBytes) {
+          throw const _PayloadTooLarge();
+        }
+        if (_bodyBytes + chunk.length > _maxInflightBytes) {
+          throw const SyncBusy();
+        }
+        builder.add(chunk);
+        _bodyBytes += chunk.length;
       }
-      builder.add(chunk);
+    } finally {
+      _bodyBytes -= builder.length;
     }
     final decoded = jsonDecode(utf8.decode(builder.takeBytes()));
     if (decoded is! Map<String, Object?>) {
@@ -259,7 +390,7 @@ class CrdtServer {
     return decoded;
   }
 
-  Future<void> _writeJson(
+  Future<int> _writeJson(
     HttpResponse response,
     int statusCode,
     Map<String, Object?> body,
@@ -267,8 +398,10 @@ class CrdtServer {
     response.statusCode = statusCode;
     response.headers.contentType = ContentType.json;
     response.headers.set(syncProtocolHeader, syncProtocolVersion);
-    response.write(jsonEncode(body));
+    final encoded = utf8.encode(jsonEncode(body));
+    response.add(encoded);
     await response.close();
+    return encoded.length;
   }
 
   Future<void> _safeStatus(HttpResponse response, int statusCode) async {
@@ -280,6 +413,12 @@ class CrdtServer {
 
   Future<void> close() async {
     await _http.close(force: true);
+    for (final timer in _expiry.values) {
+      timer.cancel();
+    }
+    _expiry.clear();
+    _uploads.clear();
+    _uploadBytes = 0;
     await _sse.close();
     await _store.close();
     _backend.close();
@@ -293,85 +432,251 @@ class _PayloadTooLarge implements Exception {
 
 /// 按 libraryId 串行化文档读写，空闲自动卸载并定期压缩快照。
 class _DocumentStore {
-  _DocumentStore(this._backend);
+  _DocumentStore(this._backend, this._maxDocuments, this._maxBytes);
 
   final CRDTSqlite _backend;
+  final int _maxDocuments;
+  final int _maxBytes;
+  int _bytes = 0;
+  int _misses = 0;
   final _entries = <String, _DocumentEntry>{};
-  final _queues = <String, Future<void>>{};
+  final _queues = DocumentQueue();
   bool _closed = false;
+
+  Future<Map<String, Object?>> pull(
+    String libraryId,
+    Map<String, Object?> request,
+  ) => withDocument(
+    libraryId,
+    (entry) => entry.pages.read(entry.document, request),
+  );
+
+  Future<({VersionVector versionVector, bool changed})> push(
+    String libraryId,
+    Snapshot? snapshot,
+    List<Change> changes,
+  ) => withDocument(libraryId, (entry) async {
+    final doc = entry.document;
+    final before = doc.getVersionVector();
+    // 重试可能带着已被服务端覆盖的旧快照。跳过它，仍需导入随附的新变更。
+    final needsSnapshot =
+        snapshot != null &&
+        !before.isStrictlyNewerOrEqualThan(snapshot.versionVector);
+    if (needsSnapshot && !doc.importSnapshot(snapshot)) {
+      throw const FormatException('无法应用同步快照');
+    }
+    // importChanges 会跳过依赖不完整的变更；只允许已知或同批重复的记录不计入新增数。
+    final base = needsSnapshot ? doc.getVersionVector() : before;
+    final pending = {
+      for (final change in changes.newerThan(base)) change.id: change,
+    }.values.toList();
+    final applied = doc.importChanges(pending);
+    if (applied != pending.length) {
+      throw const FormatException('同步变更不完整');
+    }
+    final changed = applied > 0 || needsSnapshot;
+    if (changed) {
+      final compacted = _compactIfNeeded(doc, base);
+      if (compacted != null) {
+        entry.document = compacted;
+        doc.dispose();
+      }
+      await _save(
+        entry.document,
+        pending,
+        replaceSnapshot: needsSnapshot || compacted != null,
+      );
+      entry.measure();
+    }
+    return (versionVector: entry.document.getVersionVector(), changed: changed);
+  });
+
+  // 快照向量也是客户端能直接拉增量的下界。只把较早的变更折入快照，
+  // 让近期客户端在压缩、卸载或重启后仍能用原来的版本向量续拉。
+  CRDTDocument? _compactIfNeeded(CRDTDocument doc, VersionVector base) {
+    final changes = doc.exportChanges();
+    if (changes.length <= _compactAfter) return null;
+    // 旧日志不依赖本批新变更。把本批放在尾部，避免迟到的离线修改
+    // 因设备时钟较早直接进入快照；每组内保持库的重放顺序。
+    changes.sort((a, b) {
+      final oldA = base.hasSeen(a.author, a.hlc);
+      final oldB = base.hasSeen(b.author, b.hlc);
+      if (oldA != oldB) return oldA ? -1 : 1;
+      return compareChangeOrder(a, b);
+    });
+    var split = changes.length;
+    var budget = _retainBytes;
+    while (split > changes.length - _retainChanges) {
+      budget -= changes[split - 1].bytes.length;
+      if (budget < 0) break;
+      split--;
+    }
+    // crdt_lf 5.5.0 部分裁剪同一作者的记录时会移除其日志向量。
+    // 先对前缀完整取快照，再按 SQLite 重开时相同的方式导入尾部。
+    final compacted = CRDTDocument(
+      documentId: doc.documentId,
+      peerId: doc.peerId,
+    );
+    try {
+      libraryHandler(compacted);
+      final applied = compacted.import(
+        snapshot: doc.snapshot,
+        changes: changes.sublist(0, split),
+      );
+      if (applied != split) throw StateError('无法完整重放快照前的变更');
+      compacted.takeSnapshot();
+      final tail = changes.sublist(split);
+      if (compacted.importChanges(tail) != tail.length) {
+        throw StateError('无法完整重放快照后的增量');
+      }
+      final before = doc.getVersionVector();
+      final after = compacted.getVersionVector();
+      if (!before.isStrictlyNewerOrEqualThan(after) ||
+          !after.isStrictlyNewerOrEqualThan(before)) {
+        throw StateError('压缩前后的同步版本不一致');
+      }
+      return compacted;
+    } catch (_) {
+      compacted.dispose();
+      rethrow;
+    }
+  }
+
+  // HTTP 必须以本次提交为界。自动持久化会在 flush 失败和 dispose 时重试，
+  // 因此直接使用官方 SQLite 存储的批量事务，不在失败的请求之后继续写入。
+  FutureOr<void> _save(
+    CRDTDocument doc,
+    List<Change> pending, {
+    required bool replaceSnapshot,
+  }) {
+    final storage = _backend.storageForDocument(doc.documentId);
+    try {
+      if (!replaceSnapshot) {
+        return storage.changes.saveChanges(pending);
+      }
+      // 快照裁剪会重写幸存变更的依赖，必须把当前文档的快照和剩余日志一起替换。
+      final snapshot = doc.snapshot!;
+      final remaining = doc.exportChanges();
+      return storage.transaction<void>(
+        () => storage.snapshots
+            .clear()
+            .chain((_) => storage.snapshots.saveSnapshot(snapshot))
+            .chain((_) => storage.changes.clear())
+            .chain((_) => storage.changes.saveChanges(remaining)),
+      );
+    } catch (_) {
+      // SQLite 在最外层 RELEASE 遇到读锁时仍可能保留事务。适配器同步执行，
+      // 在交回事件循环、其他文档复用连接之前撤销这次提交。
+      if (!_backend.database.autocommit) _backend.database.execute('ROLLBACK');
+      rethrow;
+    }
+  }
 
   Future<T> withDocument<T>(
     String libraryId,
-    Future<T> Function(CRDTDocument doc) action,
+    FutureOr<T> Function(_DocumentEntry entry) action,
   ) {
-    final previous = _queues[libraryId] ?? Future<void>.value();
-    final completer = Completer<T>();
-    final next = previous.whenComplete(() async {
-      if (_closed) {
-        completer.completeError(StateError('服务端已关闭'));
-        return;
-      }
+    if (_closed) return Future.error(StateError('服务端已关闭'));
+    return _queues.run(libraryId, () async {
+      if (_closed) throw StateError('服务端已关闭');
+      final entry = await _open(libraryId);
       try {
-        final entry = await _open(libraryId);
-        entry.touch(() => _evict(libraryId, entry));
-        final result = await action(entry.persistent.document);
-        await entry.persistent.persistence.flush();
-        completer.complete(result);
-      } catch (error, stack) {
-        completer.completeError(error, stack);
+        final result = await action(entry);
+        _retain(libraryId, entry);
+        return result;
+      } catch (_) {
+        // import 已修改内存，下一次拉取或重试必须从已提交的 SQLite 状态重新打开。
+        entry.close();
+        rethrow;
       }
     });
-    _queues[libraryId] = next.then(
-      (_) {},
-      onError: (Object _, StackTrace _) {},
-    );
-    return completer.future;
   }
 
   Future<_DocumentEntry> _open(String libraryId) async {
-    final existing = _entries[libraryId];
-    if (existing != null) return existing;
-    final persistent = await _backend.openDocument(
+    if (!_backend.database.autocommit) throw StateError('上次事务未结束');
+    // 使用中的文档不参加 LRU 淘汰，结束后按完成顺序重新插入。
+    final existing = _entries.remove(libraryId);
+    if (existing != null) {
+      _bytes -= existing.bytes;
+      existing._idleTimer?.cancel();
+      return existing;
+    }
+    _misses++;
+    final peers = _backend.peerIdStorageForDocument(libraryId);
+    final document = await _backend.readDocument(
       libraryId,
-      writeDelay: Duration.zero,
-      compactAfter: 500,
+      peerId: await peers.loadOrCreate(),
     );
-    libraryHandler(persistent.document);
-    final entry = _DocumentEntry(persistent);
+    try {
+      libraryHandler(document);
+      return _DocumentEntry(document)..measure();
+    } catch (_) {
+      document.dispose();
+      rethrow;
+    }
+  }
+
+  void _retain(String libraryId, _DocumentEntry entry) {
+    if (_closed || _maxDocuments == 0 || entry.bytes > _maxBytes) {
+      entry.close();
+      return;
+    }
+    while (_entries.length >= _maxDocuments ||
+        _bytes + entry.bytes > _maxBytes) {
+      final oldest = _entries.keys.first;
+      _evict(oldest, _entries[oldest]!);
+    }
     _entries[libraryId] = entry;
-    return entry;
+    _bytes += entry.bytes;
+    entry.touch(() => _evict(libraryId, entry));
   }
 
   void _evict(String libraryId, _DocumentEntry entry) {
     if (!identical(_entries[libraryId], entry)) return;
     _entries.remove(libraryId);
-    unawaited(entry.close());
+    _bytes -= entry.bytes;
+    entry.close();
   }
 
   Future<void> close() async {
     _closed = true;
-    await Future.wait(_queues.values);
-    final entries = _entries.values.toList();
+    await _queues.drain();
+    for (final entry in _entries.values) {
+      entry.close();
+    }
     _entries.clear();
-    await Future.wait(entries.map((entry) => entry.close()));
+    _bytes = 0;
   }
 }
 
 class _DocumentEntry {
-  _DocumentEntry(this.persistent);
+  _DocumentEntry(this.document);
 
-  final PersistentDocument persistent;
+  CRDTDocument document;
+  final pages = PullPages();
   Timer? _idleTimer;
+  int _documentBytes = 0;
+  int get bytes => _documentBytes + pages.bufferedBytes;
+
+  // 仅在加载或成功写入后统计原始载荷，不为每次分页重新序列化整个文档。
+  void measure() {
+    _documentBytes = document.exportChanges().fold<int>(
+      0,
+      (n, c) => n + c.bytes.length,
+    );
+    for (final bytes in document.snapshot?.data.values ?? const <Uint8List>[]) {
+      _documentBytes += bytes.length;
+    }
+  }
 
   void touch(void Function() onIdle) {
     _idleTimer?.cancel();
     _idleTimer = Timer(_idleDuration, onIdle);
   }
 
-  Future<void> close() async {
+  void close() {
     _idleTimer?.cancel();
     _idleTimer = null;
-    await persistent.persistence.dispose();
-    persistent.document.dispose();
+    document.dispose();
   }
 }

@@ -12,9 +12,14 @@ const _updateFrame = 'event: update\ndata: 1\n\n';
 class SseHub {
   final _clients = <String, Set<SseConnection>>{};
   int _total = 0;
+  int get active => _total;
   bool _closed = false;
 
-  SseConnection? acquire(String libraryId, HttpResponse response) {
+  SseConnection? acquire(
+    String libraryId,
+    HttpResponse response, {
+    String? clientId,
+  }) {
     if (_closed) return null;
     if (_total >= _maxGlobalSse ||
         (_clients[libraryId]?.length ?? 0) >= _maxAccountSse) {
@@ -23,6 +28,7 @@ class SseHub {
     late final SseConnection client;
     client = SseConnection(
       response,
+      clientId: clientId,
       onClose: () {
         final group = _clients[libraryId];
         if (group != null && group.remove(client)) {
@@ -37,8 +43,15 @@ class SseHub {
     return client;
   }
 
-  void notify(String libraryId) {
-    for (final client in _clients[libraryId]?.toList() ?? []) {
+  void notify(String libraryId, {String? sender}) {
+    final clients = _clients[libraryId]?.toList();
+    if (clients == null) return;
+    // 旧客户端或重连期间标识重复时宁可多通知一次，也不能漏掉其他连接。
+    final skip = sender == null
+        ? null
+        : clients.where((c) => c.clientId == sender).singleOrNull;
+    for (final client in clients) {
+      if (identical(client, skip)) continue;
       client.notify();
     }
   }
@@ -51,9 +64,10 @@ class SseHub {
 }
 
 class SseConnection {
-  SseConnection(this._response, {required this.onClose});
+  SseConnection(this._response, {required this.onClose, this.clientId});
 
   final HttpResponse _response;
+  final String? clientId;
   final void Function() onClose;
   final _done = Completer<void>();
   Socket? _socket;

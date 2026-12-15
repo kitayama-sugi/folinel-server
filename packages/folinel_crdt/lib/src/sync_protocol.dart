@@ -5,6 +5,8 @@ import 'package:crdt_lf/crdt_lf.dart';
 
 const syncProtocolVersion = '1';
 const syncProtocolHeader = 'x-folinel-sync-version';
+// 仅关联同一前台实例的 Push 和 SSE，不用于鉴权、持久化或设备计数。
+const syncClientHeader = 'x-folinel-sync-client';
 
 Map<String, Object?> encodePushRequest({
   required List<Change> changes,
@@ -57,7 +59,13 @@ Map<String, Object?> encodePushResponse({
 
 Map<String, Object?> encodePullRequest({
   required VersionVector versionVector,
-}) => {'versionVector': base64Encode(versionVector.toBytes())};
+  bool paged = false,
+  Map<String, Object?>? cursor,
+}) => {
+  'versionVector': base64Encode(versionVector.toBytes()),
+  if (paged) 'paged': true,
+  'cursor': ?cursor,
+};
 
 VersionVector decodePullRequest(Map<String, Object?> json) {
   final rawVector = json['versionVector'];

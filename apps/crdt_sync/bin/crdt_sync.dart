@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:crdt_sync/crdt_sync.dart';
+import 'package:crdt_sync/src/database.dart';
 
 Future<void> main(List<String> arguments) async {
   final path = Platform.environment['CRDT_DATABASE_PATH'];
@@ -10,15 +12,37 @@ Future<void> main(List<String> arguments) async {
     exitCode = 78;
     return;
   }
-  final server = await CrdtServer.open(
-    path,
-    authUri: Uri.parse(
-      Platform.environment['CRDT_AUTH_URL'] ??
-          'http://127.0.0.1:8787/api/v1/account/library/crdt-access',
-    ),
-    port: int.parse(Platform.environment['CRDT_PORT'] ?? '8790'),
-  );
+  late final CrdtServer server;
+  try {
+    if (arguments.isNotEmpty) {
+      switch (arguments) {
+        case ['init']:
+          initializeContentDatabase(path);
+        case ['check']:
+          openContentDatabase(path, checkOnly: true).close();
+        default:
+          stderr.writeln('用法：crdt_sync [init|check]');
+          exitCode = 64;
+      }
+      return;
+    }
+    server = await CrdtServer.open(
+      path,
+      authUri: Uri.parse(
+        Platform.environment['CRDT_AUTH_URL'] ??
+            'http://127.0.0.1:8787/api/v1/account/library/crdt-access',
+      ),
+      port: int.parse(Platform.environment['CRDT_PORT'] ?? '8790'),
+    );
+  } catch (_) {
+    stderr.writeln('CRDT 启动或检查失败，请核对内容库、版本、权限和端口。');
+    exitCode = 78;
+    return;
+  }
   stdout.writeln('Folinel CRDT 已启动。');
+  final timer = Timer.periodic(const Duration(minutes: 1), (_) {
+    stdout.writeln(jsonEncode({'event': 'crdt_metrics', ...server.metrics}));
+  });
   final done = Completer<void>();
   final signals = [
     ProcessSignal.sigint.watch().listen((_) {
@@ -29,6 +53,7 @@ Future<void> main(List<String> arguments) async {
     }),
   ];
   await done.future;
+  timer.cancel();
   for (final signal in signals) {
     await signal.cancel();
   }

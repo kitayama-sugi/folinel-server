@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crdt_lf/crdt_lf.dart';
+import 'package:crdt_lf_sqlite/crdt_lf_sqlite.dart';
 import 'package:crdt_sync/crdt_sync.dart';
+import 'package:crdt_sync/src/database.dart';
 import 'package:folinel_crdt/folinel_crdt.dart';
 import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
@@ -15,12 +17,18 @@ class _SseSession {
   final int statusCode;
   final StreamSubscription<String>? subscription;
 
-  static Future<_SseSession> open(Uri baseUri, String bearer) async {
+  static Future<_SseSession> open(
+    Uri baseUri,
+    String bearer, {
+    void Function()? onUpdate,
+    String? clientId,
+  }) async {
     final client = http.Client();
     final request = http.Request(
       'GET',
       baseUri.resolve('/api/v1/account/library/crdt/events'),
     )..headers[HttpHeaders.authorizationHeader] = bearer;
+    if (clientId != null) request.headers[syncClientHeader] = clientId;
     try {
       final response = await client
           .send(request)
@@ -30,9 +38,13 @@ class _SseSession {
         return _SseSession(client, response.statusCode, null);
       }
       final connected = Completer<void>();
-      final subscription = response.stream.transform(utf8.decoder).listen((_) {
-        if (!connected.isCompleted) connected.complete();
-      }, onError: (Object _) {});
+      final subscription = response.stream
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen((line) {
+            if (!connected.isCompleted) connected.complete();
+            if (line == 'event: update') onUpdate?.call();
+          }, onError: (Object _) {});
       await connected.future.timeout(const Duration(seconds: 3));
       return _SseSession(client, response.statusCode, subscription);
     } catch (_) {
@@ -55,15 +67,27 @@ void main() {
       'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
   const bearer = 'Bearer test-token';
 
-  setUp(() async {
-    tempDir = await Directory.systemTemp.createTemp('folinel_crdt_server_');
+  Future<void> startServer({
+    int maxDocuments = 64,
+    int maxBytes = 96 * 1024 * 1024,
+    Authorize? authorize,
+  }) async {
     server = await CrdtServer.open(
       '${tempDir.path}/crdt.sqlite',
       authUri: Uri.parse('http://127.0.0.1:1/unused'),
       port: 0,
-      authorize: (token) async => token == bearer ? libraryId : null,
+      authorize:
+          authorize ?? (token) async => token == bearer ? libraryId : null,
+      maxCachedDocuments: maxDocuments,
+      maxCachedBytes: maxBytes,
     );
     baseUri = Uri.parse('http://127.0.0.1:${server.port}');
+  }
+
+  setUp(() async {
+    tempDir = await Directory.systemTemp.createTemp('folinel_crdt_server_');
+    initializeContentDatabase('${tempDir.path}/crdt.sqlite');
+    await startServer();
   });
 
   tearDown(() async {
@@ -71,6 +95,30 @@ void main() {
     if (await tempDir.exists()) {
       await tempDir.delete(recursive: true);
     }
+  });
+
+  test('超过文档数量预算时优先回收最久未访问的库', () async {
+    await server.close();
+    await startServer(
+      maxDocuments: 2,
+      authorize: (token) async => token.substring(7),
+    );
+    Future<void> access(String id) async {
+      final response = await http.post(
+        baseUri.resolve('/api/v1/account/library/crdt/pull'),
+        headers: {HttpHeaders.authorizationHeader: 'Bearer $id'},
+        body: jsonEncode(encodePullRequest(versionVector: VersionVector({}))),
+      );
+      expect(response.statusCode, 200);
+    }
+
+    for (final id in ['a', 'b', 'a', 'c', 'a']) {
+      await access(id);
+    }
+    expect(server.metrics['idleDocuments'], 2);
+    expect(server.metrics['cacheMisses'], 3);
+    await access('b');
+    expect(server.metrics['cacheMisses'], 4);
   });
 
   test('health, auth, and protocol version checks', () async {
@@ -185,6 +233,658 @@ void main() {
       docA.dispose();
       docB.dispose();
     }
+  });
+
+  group('HTTP 推拉和持久化', () {
+    CRDTDocument device() {
+      final doc = CRDTDocument(documentId: libraryId);
+      addTearDown(doc.dispose);
+      libraryHandler(doc);
+      return doc;
+    }
+
+    Future<http.Response> request(
+      String path,
+      Map<String, Object?> body, {
+      String? clientId,
+    }) => http.post(
+      baseUri.resolve('/api/v1/account/library/crdt/$path'),
+      headers: {
+        HttpHeaders.authorizationHeader: bearer,
+        HttpHeaders.contentTypeHeader: 'application/json',
+        syncProtocolHeader: syncProtocolVersion,
+        syncClientHeader: ?clientId,
+      },
+      body: jsonEncode(body),
+    );
+
+    Future<Map<String, Object?>> post(
+      String path,
+      Map<String, Object?> body,
+    ) async {
+      final response = await request(path, body);
+      expect(response.statusCode, HttpStatus.ok);
+      return jsonDecode(response.body) as Map<String, Object?>;
+    }
+
+    Future<void> push(List<Change> changes) async {
+      final result = decodePushResponse(
+        await post('push', encodePushRequest(changes: changes)),
+      );
+      expect(result.changed, isTrue);
+    }
+
+    Future<
+      ({Snapshot? snapshot, List<Change> changes, VersionVector versionVector})
+    >
+    pull(CRDTDocument doc) async {
+      final result = decodePullResponse(
+        await post(
+          'pull',
+          encodePullRequest(versionVector: doc.getVersionVector()),
+        ),
+      );
+      expect(
+        doc.import(snapshot: result.snapshot, changes: result.changes),
+        isNonNegative,
+      );
+      return result;
+    }
+
+    void addFolders(CRDTDocument doc, int first, int last) {
+      final handler = libraryHandler(doc);
+      // 每次 dispatch 单独提交一次变更，经过正式的 500 条自动压缩阈值。
+      for (var i = first; i <= last; i++) {
+        handler.dispatch(
+          rowEvent('folders', ['f$i'], {'name': 'f$i'}, i, create: true),
+        );
+      }
+    }
+
+    test('提交只跳过唯一的上传连接；旧版、无效和重复标识仍通知所有连接', () async {
+      const sender = 'c75bfba0-f322-4567-a136-343231f4c0ae';
+      const other = 'bfe642d9-af3e-4bc6-a224-9c4f217ae889';
+      final received = <int>[];
+      Future<void> listen(String? id) async {
+        final index = received.length;
+        received.add(0);
+        final session = await _SseSession.open(
+          baseUri,
+          bearer,
+          clientId: id,
+          onUpdate: () => received[index]++,
+        );
+        addTearDown(session.close);
+        expect(session.statusCode, 200);
+      }
+
+      await listen(sender);
+      await listen(other);
+      await listen(null);
+      await listen('invalid');
+      final source = device();
+      var index = 0;
+      Future<void> commit(String? id, List<int> expected) async {
+        final before = source.getVersionVector();
+        index++;
+        addFolders(source, index, index);
+        final response = await request(
+          'push',
+          encodePushRequest(changes: source.exportChangesNewerThan(before)),
+          clientId: id,
+        );
+        expect(response.statusCode, 200);
+        for (
+          var retry = 0;
+          retry < 100 && !equals(expected).matches(received, {});
+          retry++
+        ) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(received, expected);
+      }
+
+      await commit(sender, [0, 1, 1, 1]);
+      await commit(other, [1, 1, 2, 2]);
+      await commit(null, [2, 2, 3, 3]);
+      await commit('invalid', [3, 3, 4, 4]);
+      await listen(sender);
+      await commit(sender, [4, 4, 5, 5, 1]);
+    });
+
+    test('超出字节预算的文档写完即卸载，重读仍可见，指标不含身份或内容', () async {
+      await server.close();
+      await startServer(maxBytes: 1);
+      final source = device();
+      addFolders(source, 1, 2);
+      await push(source.exportChanges());
+      expect(server.metrics['idleDocuments'], 0);
+      expect((await pull(device())).changes, hasLength(2));
+      expect(server.metrics['idleBytesEstimated'], 0);
+      expect(server.metrics['cacheMisses'], 2);
+      expect(server.metrics['deltaPages'], 1);
+      expect(server.metrics['deltaJsonBytes'], isPositive);
+      expect(server.metrics['syncRequests'], 2);
+      expect(server.metrics.values, everyElement(isA<int>()));
+    });
+
+    test('第 501 条只更新阅读进度，跨快照和重启仍只拉一次增量', () async {
+      final phone = device();
+      final reader = device();
+      final handler = libraryHandler(phone);
+      for (var i = 1; i <= 100; i++) {
+        handler.dispatch(
+          rowEvent(
+            'content_bodies',
+            ['id$i'],
+            {'text': 'x' * (100 * 1024)},
+            i,
+            create: true,
+          ),
+        );
+      }
+      void advance(int i) => handler.dispatch(
+        rowEvent(
+          'reading_positions',
+          ['id1'],
+          {'offset': i},
+          i,
+          create: i == 101,
+        ),
+      );
+      for (var i = 101; i <= 500; i++) {
+        advance(i);
+      }
+      final initial = phone.exportChanges();
+      expect(reader.importChanges(initial), 500);
+      await push(initial);
+      final before = reader.getVersionVector();
+      advance(501);
+      final update = phone.exportChangesNewerThan(before);
+      await push(update);
+
+      final response = await request(
+        'pull',
+        encodePullRequest(versionVector: before, paged: true),
+      );
+      expect(response.statusCode, HttpStatus.ok);
+      expect(response.bodyBytes.length, lessThan(1024));
+      final page = jsonDecode(response.body) as Map<String, Object?>;
+      expect(page['more'], isFalse);
+      final delta = decodePullResponse(page);
+      expect(delta.changes, update);
+      expect(phone.exportChangesNewerThan(delta.versionVector), isEmpty);
+      final retry = await post('push', encodePushRequest(changes: update));
+      expect(decodePushResponse(retry).changed, isFalse);
+
+      await server.close();
+      await startServer();
+      final incremental = await pull(reader);
+      expect(incremental.snapshot, isNull);
+      expect(incremental.changes, update);
+      final key = rowKey('reading_positions', ['id1']);
+      expect(visibleRows(libraryHandler(reader).value)[key]?['offset'], 501);
+      expect((await pull(reader)).changes, isEmpty);
+    });
+
+    test('触发压缩的是迟到的离线变更时，已追平的设备只拉该变更', () async {
+      final offline = device();
+      final online = device();
+      addFolders(offline, 1, 1);
+      addFolders(online, 2, 501);
+      await push(online.exportChanges());
+      await push(offline.exportChanges());
+      final result = await pull(online);
+      expect(result.snapshot, isNull);
+      expect(result.changes, offline.exportChanges());
+      expect(visibleRows(libraryHandler(online).value), hasLength(501));
+    });
+
+    test('大正文超过保留预算时折入快照，后续小变更仍可单独拉取', () async {
+      final phone = device();
+      final reader = device();
+      addFolders(phone, 1, 499);
+      final text = 'x' * (4 * 1024 * 1024);
+      libraryHandler(phone).dispatch(
+        rowEvent('content_bodies', ['big'], {'text': text}, 500, create: true),
+      );
+      expect(reader.importChanges(phone.exportChanges()), 500);
+      addFolders(phone, 501, 501);
+      await push(phone.exportChanges());
+      await server.close();
+      await startServer();
+
+      final incremental = await pull(reader);
+      expect(incremental.snapshot, isNull);
+      expect(incremental.changes, hasLength(1));
+      final fresh = device();
+      final recovery = await pull(fresh);
+      expect(recovery.snapshot, isNotNull);
+      expect(recovery.changes, incremental.changes);
+      final rows = visibleRows(libraryHandler(fresh).value);
+      expect(rows[rowKey('content_bodies', ['big'])]?['text'], text);
+      expect(rows, hasLength(501));
+    });
+
+    test('跨作者保留 128 条增量，缺少任一作者的快照前置版本时补快照', () async {
+      final phone = device();
+      final desktop = device();
+      final recent = device();
+      final behind = device();
+      addFolders(phone, 1, 372);
+      await push(phone.exportChanges());
+      await pull(behind);
+      await pull(desktop);
+      addFolders(desktop, 373, 373);
+      await push(desktop.exportChangesNewerThan(phone.getVersionVector()));
+      await pull(recent);
+      await pull(phone);
+      libraryHandler(recent)
+          .dispatch(rowEvent('folders', ['f1'], {'name': '离线修改'}, 1000));
+      addFolders(phone, 374, 437);
+      await push(phone.exportChangesNewerThan(desktop.getVersionVector()));
+      await pull(desktop);
+      addFolders(desktop, 438, 501);
+      await push(desktop.exportChangesNewerThan(phone.getVersionVector()));
+      await server.close();
+      await startServer();
+
+      final delta = await pull(recent);
+      expect(delta.snapshot, isNull);
+      expect(delta.changes, hasLength(128));
+      final recovery = await pull(behind);
+      expect(recovery.snapshot, isNotNull);
+      expect(
+        visibleRows(libraryHandler(behind).value),
+        visibleRows(libraryHandler(desktop).value),
+      );
+      final local = recent.exportChangesNewerThan(delta.versionVector);
+      expect(local, hasLength(1));
+      await push(local);
+      await pull(behind);
+      expect(
+        visibleRows(libraryHandler(behind).value),
+        visibleRows(libraryHandler(recent).value),
+      );
+    });
+
+    test('增量分页仅从已应用版本继续，旧客户端仍一次获取全部', () async {
+      final source = device();
+      addFolders(source, 1, 400);
+      await push(source.exportChanges());
+      final target = device();
+      final first = await post(
+        'pull',
+        encodePullRequest(
+          versionVector: target.getVersionVector(),
+          paged: true,
+        ),
+      );
+      expect(first['more'], true);
+      final page = decodePullResponse(first);
+      expect(target.importChanges(page.changes), page.changes.length);
+      expect(page.changes.length, lessThan(400));
+      final next = await post(
+        'pull',
+        encodePullRequest(
+          versionVector: target.getVersionVector(),
+          paged: true,
+        ),
+      );
+      expect(next['more'], false);
+      final rest = decodePullResponse(next);
+      expect(target.importChanges(rest.changes), rest.changes.length);
+      expect(visibleRows(libraryHandler(target).value).length, 400);
+      expect((await pull(device())).changes, hasLength(400));
+    });
+
+    test('大变更上传可续传，最后一片前不发布；压缩后分片补快照并继续追增量', () async {
+      final source = device();
+      libraryHandler(source).dispatch(
+        rowEvent(
+          'folders',
+          ['big'],
+          {'name': 'x' * (syncPageBytes * 2)},
+          1,
+          create: true,
+        ),
+      );
+      final pages = changeBatches(source.exportChanges()).toList();
+      expect(pages.length, greaterThan(2));
+      for (final page in pages.take(pages.length - 1)) {
+        expect(jsonEncode(page).length, lessThanOrEqualTo(syncPageBytes));
+        expect((await post('push', page))['nextOffset'], isPositive);
+      }
+      expect((await pull(device())).changes, isEmpty);
+      expect(
+        server.metrics['uploadBytes'],
+        (pages.last['chunk'] as Map)['offset'],
+      );
+      expect(
+        (await post('push', pages.first))['nextOffset'],
+        (pages.last['chunk'] as Map)['offset'],
+      );
+      expect(
+        decodePushResponse(await post('push', pages.last)).changed,
+        isTrue,
+      );
+      expect(server.metrics['uploadBytes'], 0);
+      final before = source.getVersionVector();
+      addFolders(source, 1, 500);
+      await push(source.exportChangesNewerThan(before));
+      final after = source.getVersionVector();
+      addFolders(source, 501, 502);
+      await push(source.exportChangesNewerThan(after));
+      final target = device();
+      final incoming = SyncAssembly();
+      var count = 0;
+      while (true) {
+        final page = await post(
+          'pull',
+          encodePullRequest(
+            versionVector: target.getVersionVector(),
+            paged: true,
+            cursor: incoming.cursor,
+          ),
+        );
+        expect(jsonEncode(page).length, lessThanOrEqualTo(syncPageBytes));
+        if (page['chunk'] == null) {
+          final rest = decodePullResponse(page);
+          // 快照之后有保留的 128 条和刚写入的两条，断点恢复不能丢失任何一条。
+          expect(target.importChanges(rest.changes), 128 + 2);
+          expect(rest.changes.newerThan(after), hasLength(2));
+          break;
+        }
+        count++;
+        if (count == 1) {
+          await server.close();
+          await startServer();
+        }
+        final bytes = incoming.add(page['chunk'] as Map<String, Object?>);
+        if (bytes != null) {
+          expect(target.importSnapshot(Snapshot.fromBytes(bytes)), isTrue);
+        }
+      }
+      expect(count, greaterThan(2));
+      expect(server.metrics['snapshotPages'], count - 1);
+      expect(server.metrics['snapshotJsonBytes'], isPositive);
+      expect(visibleRows(libraryHandler(target).value).length, 503);
+    });
+
+    CRDTSqlite openTestDatabase() {
+      final db = CRDTSqlite.open('${tempDir.path}/crdt.sqlite');
+      addTearDown(db.close);
+      return db;
+    }
+
+    test('写入失败不确认、不通知、不暴露内存变更；重试仅通知一次，重启后仍可读', () async {
+      final phone = device();
+      addFolders(phone, 1, 1);
+      await push(phone.exportChanges());
+      final before = phone.getVersionVector();
+      addFolders(phone, 2, 3);
+      final body = encodePushRequest(
+        changes: phone.exportChangesNewerThan(before),
+      );
+      final updated = Completer<void>();
+      var notifications = 0;
+      final session = await _SseSession.open(
+        baseUri,
+        bearer,
+        onUpdate: () {
+          notifications++;
+          if (!updated.isCompleted) updated.complete();
+        },
+      );
+      addTearDown(session.close);
+      final db = openTestDatabase();
+      // 让批次的第二条写入失败，第一条也必须回滚。
+      db.database.execute('''
+        CREATE TRIGGER fail_batch BEFORE INSERT ON changes
+        WHEN (SELECT count(*) FROM changes) = 2
+        BEGIN SELECT RAISE(ABORT, '模拟写入失败'); END
+      ''');
+      for (var i = 0; i < 2; i++) {
+        final failed = await request('push', body);
+        expect(failed.statusCode, HttpStatus.serviceUnavailable);
+        expect(failed.body, isEmpty);
+        final observer = device();
+        final result = await pull(observer);
+        expect(visibleRows(libraryHandler(observer).value), hasLength(1));
+        expect(
+          phone.exportChangesNewerThan(result.versionVector),
+          hasLength(2),
+        );
+      }
+      expect(notifications, 0);
+      db.database.execute('DROP TRIGGER fail_batch');
+      expect(decodePushResponse(await post('push', body)).changed, isTrue);
+      await updated.future.timeout(const Duration(seconds: 3));
+      expect(decodePushResponse(await post('push', body)).changed, isFalse);
+      await server.close();
+      await startServer();
+      final reopened = device();
+      await pull(reopened);
+      expect(
+        visibleRows(libraryHandler(reopened).value),
+        visibleRows(libraryHandler(phone).value),
+      );
+      expect(notifications, 1);
+    });
+
+    test('缺少前置变更时整批拒绝，补齐后重试才保存', () async {
+      final phone = device();
+      addFolders(phone, 1, 3);
+      final changes = phone.exportChanges();
+      final failed = await request(
+        'push',
+        encodePushRequest(changes: [changes.first, changes.last]),
+      );
+      expect(failed.statusCode, HttpStatus.badRequest);
+      expect((await pull(device())).changes, isEmpty);
+      await push(changes);
+      expect((await pull(device())).changes, hasLength(3));
+    });
+
+    test('压缩时快照写入失败，重启后只保留之前已确认的记录，重试可再次压缩', () async {
+      final phone = device();
+      addFolders(phone, 1, 1);
+      await push(phone.exportChanges());
+      final before = phone.getVersionVector();
+      addFolders(phone, 2, 501);
+      final pending = phone.exportChangesNewerThan(before);
+      final db = openTestDatabase();
+      db.database.execute('''
+        CREATE TRIGGER fail_snapshot BEFORE INSERT ON snapshots
+        BEGIN SELECT RAISE(ABORT, '模拟快照写入失败'); END
+      ''');
+      final failed = await request('push', encodePushRequest(changes: pending));
+      expect(failed.statusCode, HttpStatus.serviceUnavailable);
+      db.database.execute('DROP TRIGGER fail_snapshot');
+      await server.close();
+      await startServer();
+      final observer = device();
+      await pull(observer);
+      expect(visibleRows(libraryHandler(observer).value), hasLength(1));
+      await push(pending);
+      expect((await pull(observer)).snapshot, isNotNull);
+      expect(visibleRows(libraryHandler(observer).value), hasLength(501));
+    });
+
+    test('自动压缩保留的增量写入失败时快照也回滚，重启后可以重试', () async {
+      final phone = device();
+      final reader = device();
+      addFolders(phone, 1, 500);
+      await push(phone.exportChanges());
+      await pull(reader);
+      addFolders(phone, 501, 501);
+      final update = phone.exportChangesNewerThan(reader.getVersionVector());
+      final db = openTestDatabase();
+      db.database.execute('''
+        CREATE TRIGGER fail_retained BEFORE INSERT ON changes
+        WHEN EXISTS (SELECT 1 FROM snapshots)
+        BEGIN SELECT RAISE(ABORT, '模拟保留增量写入失败'); END
+      ''');
+      final failed = await request('push', encodePushRequest(changes: update));
+      expect(failed.statusCode, HttpStatus.serviceUnavailable);
+      db.database.execute('DROP TRIGGER fail_retained');
+      await server.close();
+      await startServer();
+      expect((await pull(reader)).changes, isEmpty);
+      final initial = await pull(device());
+      expect(initial.snapshot, isNull);
+      expect(initial.changes, hasLength(500));
+      await push(update);
+      expect((await pull(reader)).changes, update);
+    });
+
+    test('快照与后续增量必须一起提交，增量失败不能替换原快照', () async {
+      final phone = device();
+      addFolders(phone, 1, 1);
+      final first = phone.takeSnapshot();
+      await post('push', encodePushRequest(snapshot: first, changes: []));
+      addFolders(phone, 2, 2);
+      final second = phone.takeSnapshot();
+      addFolders(phone, 3, 3);
+      final body = encodePushRequest(
+        snapshot: second,
+        changes: phone.exportChanges(),
+      );
+      final db = openTestDatabase();
+      db.database.execute('''
+        CREATE TRIGGER fail_tail BEFORE INSERT ON changes
+        BEGIN SELECT RAISE(ABORT, '模拟增量写入失败'); END
+      ''');
+      expect(
+        (await request('push', body)).statusCode,
+        HttpStatus.serviceUnavailable,
+      );
+      expect((await pull(device())).snapshot?.id, first.id);
+      db.database.execute('DROP TRIGGER fail_tail');
+      expect(decodePushResponse(await post('push', body)).changed, isTrue);
+      await server.close();
+      await startServer();
+      final observer = device();
+      expect((await pull(observer)).snapshot?.id, second.id);
+      expect(visibleRows(libraryHandler(observer).value), hasLength(3));
+    });
+
+    test('重试携带旧快照和重复变更时仍保存新增量，保留其他设备已提交的记录', () async {
+      final phone = device();
+      final tablet = device();
+      addFolders(phone, 1, 1);
+      final first = phone.takeSnapshot();
+      await post('push', encodePushRequest(snapshot: first, changes: []));
+      await pull(tablet);
+      addFolders(tablet, 2, 2);
+      await push(tablet.exportChanges());
+      addFolders(phone, 3, 3);
+      final second = phone.takeSnapshot();
+      await post('push', encodePushRequest(snapshot: second, changes: []));
+      addFolders(tablet, 4, 4);
+      final changes = tablet.exportChanges();
+      final retry = encodePushRequest(
+        snapshot: first,
+        changes: [...changes, ...changes],
+      );
+      expect(decodePushResponse(await post('push', retry)).changed, isTrue);
+      expect(decodePushResponse(await post('push', retry)).changed, isFalse);
+      await server.close();
+      await startServer();
+      final observer = device();
+      final result = await pull(observer);
+      expect(result.snapshot?.id, second.id);
+      expect(result.changes, hasLength(2));
+      expect(visibleRows(libraryHandler(observer).value), hasLength(4));
+    });
+
+    test('提交被读锁阻止时回滚，释放锁后可重试', () async {
+      final phone = device();
+      addFolders(phone, 1, 1);
+      await push(phone.exportChanges());
+      addFolders(phone, 2, 2);
+      final body = encodePushRequest(changes: phone.exportChanges());
+      final db = openTestDatabase();
+      db.database.execute('BEGIN');
+      try {
+        db.database.select('SELECT count(*) FROM changes');
+        expect(
+          (await request('push', body)).statusCode,
+          HttpStatus.serviceUnavailable,
+        );
+      } finally {
+        db.database.execute('ROLLBACK');
+      }
+      final observer = device();
+      await pull(observer);
+      expect(visibleRows(libraryHandler(observer).value), hasLength(1));
+      expect(decodePushResponse(await post('push', body)).changed, isTrue);
+      expect(db.changeStorageForDocument(libraryId).count, 2);
+    });
+
+    test('已有一条记录的设备补齐 501 条，追平后只拉增量', () async {
+      final phone = device();
+      final tablet = device();
+      addFolders(phone, 1, 1);
+      await push(phone.exportChanges());
+      final initial = await pull(tablet);
+      expect(initial.snapshot, isNull);
+      expect(visibleRows(libraryHandler(tablet).value), hasLength(1));
+
+      addFolders(phone, 2, 501);
+      await push(phone.exportChangesNewerThan(initial.versionVector));
+      final recovered = await pull(tablet);
+      expect(recovered.snapshot, isNotNull);
+      expect(
+        visibleRows(libraryHandler(tablet).value),
+        visibleRows(libraryHandler(phone).value),
+      );
+
+      addFolders(phone, 502, 502);
+      await push(phone.exportChangesNewerThan(recovered.versionVector));
+      final incremental = await pull(tablet);
+      expect(incremental.snapshot, isNull);
+      expect(incremental.changes, hasLength(1));
+      expect(visibleRows(libraryHandler(tablet).value), hasLength(502));
+      final repeated = await pull(tablet);
+      expect(repeated.snapshot, isNull);
+      expect(repeated.changes, isEmpty);
+    });
+
+    test('跨两次压缩并重启后，补齐其他作者的快照和增量，离线修改仍可上传', () async {
+      final phone = device();
+      final tablet = device();
+      final desktop = device();
+      addFolders(phone, 1, 501);
+      await push(phone.exportChanges());
+      final first = await pull(tablet);
+      expect(first.snapshot, isNotNull);
+      await pull(desktop);
+      libraryHandler(tablet)
+          .dispatch(rowEvent('folders', ['f1'], {'name': '离线编辑'}, 2000));
+
+      addFolders(desktop, 502, 1002);
+      await push(desktop.exportChangesNewerThan(first.versionVector));
+      final beforeTail = desktop.getVersionVector();
+      addFolders(desktop, 1003, 1003);
+      await push(desktop.exportChangesNewerThan(beforeTail));
+      await server.close();
+      await startServer();
+
+      final result = await pull(tablet);
+      expect(result.snapshot, isNotNull);
+      expect(result.snapshot!.id, isNot(first.snapshot!.id));
+      expect(result.changes, hasLength(128 + 1));
+      expect(result.changes.newerThan(beforeTail), hasLength(1));
+      final rows = visibleRows(libraryHandler(tablet).value);
+      expect(rows, hasLength(1003));
+      expect(rows[rowKey('folders', ['f1'])]?['name'], '离线编辑');
+      final pending = tablet.exportChangesNewerThan(result.versionVector);
+      expect(pending, hasLength(1));
+      await push(pending);
+      expect((await pull(desktop)).snapshot, isNull);
+      expect(visibleRows(libraryHandler(desktop).value), rows);
+    });
   });
 
   test('重复建立并关闭 SSE 不累积连接名额，保留另一台设备连接', () async {

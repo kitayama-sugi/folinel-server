@@ -4,6 +4,24 @@ import 'package:test/test.dart';
 
 void main() {
   CRDTDocument document() => CRDTDocument(documentId: 'owner');
+  test('大批重放后修改单行不改变旧状态，JSON 快照保持可读', () {
+    final doc = document();
+    addTearDown(doc.dispose);
+    final handler = libraryHandler(doc);
+    handler.dispatchAll([
+      for (var i = 0; i < 10000; i++)
+        rowEvent('tags', [i], {'name': 'tag$i'}, 1, create: true),
+    ]);
+    final before = handler.value;
+    final key = rowKey('tags', [1]);
+    final codec = const LibraryDefinition().stateCodec;
+    expect(codec.decode(codec.encode(before)).length, 10000);
+    handler.dispatch(rowEvent('tags', [1], {'name': 'edited'}, 2));
+    expect(before[key]['name'][2], 'tag1');
+    expect(handler.value[key]['name'][2], 'edited');
+    expect(visibleRows(handler.value).length, 10000);
+    expect(() => handler.value.clear(), throwsUnsupportedError);
+  });
   test('离线较早保存的想法晚上传，仍显示较晚保存的文字；两种顺序收敛', () {
     for (final reverse in [false, true]) {
       final a = document();
