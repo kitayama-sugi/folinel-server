@@ -4,6 +4,67 @@ import 'package:test/test.dart';
 
 void main() {
   CRDTDocument document() => CRDTDocument(documentId: 'owner');
+  test('跨三篇传递身份在更换链接和快照重开后仍然收敛，内部索引不投影', () {
+    final doc = document(), other = document();
+    addTearDown(doc.dispose);
+    addTearDown(other.dispose);
+    final handler = libraryHandler(doc);
+    handler.dispatchAll([
+      rowEvent(
+        'library_entries',
+        ['c'],
+        {'canonical_url': 'url-1'},
+        10,
+        create: true,
+      ),
+      rowEvent(
+        'library_entries',
+        ['b'],
+        {'canonical_url': 'url-1', 'source_identity': 's'},
+        11,
+        create: true,
+      ),
+      rowEvent(
+        'library_entries',
+        ['a'],
+        {'canonical_url': 'url-2', 'source_identity': 's'},
+        12,
+        create: true,
+      ),
+      rowEvent('library_entries', ['b'], {'canonical_url': 'url-3'}, 13),
+    ]);
+    expect(libraryAliases(handler.value), {'c': 'a', 'b': 'a'});
+    final copy = libraryHandler(other);
+    other.importSnapshot(Snapshot.fromBytes(doc.takeSnapshot().toBytes()));
+    expect(libraryAliases(copy.value), {'c': 'a', 'b': 'a'});
+    expect(visibleRow(copy.value, rowKey('library_entries', ['b'])), {
+      'canonical_url': 'url-3',
+      'source_identity': 's',
+    });
+  });
+
+  test('迟到操作按原操作 ID 找到整个批次的主键，不包含重放的旧行', () {
+    final old = document(), latest = document(), target = document();
+    for (final doc in [old, latest, target]) {
+      addTearDown(doc.dispose);
+    }
+    libraryHandler(old).dispatchAll([
+      rowEvent('tags', ['a'], {'name': 'a'}, 1, create: true),
+      rowEvent('tags', ['b'], {'name': 'b'}, 1, create: true),
+    ]);
+    libraryHandler(
+      latest,
+    ).dispatch(rowEvent('tags', ['other'], {'name': 'other'}, 2, create: true));
+    final changes = old.exportChanges();
+    final handler = libraryHandler(target, track: {changes.single.id});
+    target.importChanges(latest.exportChanges());
+    expect(touchedLibraryKeys(handler.value), isEmpty);
+    target.importChanges(changes);
+    expect(touchedLibraryKeys(handler.value), {
+      rowKey('tags', ['a']),
+      rowKey('tags', ['b']),
+    });
+  });
   test('大批重放后修改单行不改变旧状态，JSON 快照保持可读', () {
     final doc = document();
     addTearDown(doc.dispose);

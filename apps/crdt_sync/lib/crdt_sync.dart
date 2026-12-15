@@ -446,24 +446,26 @@ class _DocumentStore {
   Future<Map<String, Object?>> pull(
     String libraryId,
     Map<String, Object?> request,
-  ) => withDocument(
-    libraryId,
-    (entry) => entry.pages.read(entry.document, request),
-  );
+  ) => _withEntry(libraryId, (entry) async {
+    return entry.pages.resumeSnapshot(request) ??
+        entry.pages.read(await _open(libraryId, entry), request);
+  });
 
   Future<({VersionVector versionVector, bool changed})> push(
     String libraryId,
     Snapshot? snapshot,
     List<Change> changes,
-  ) => withDocument(libraryId, (entry) async {
-    final doc = entry.document;
+  ) => _withEntry(libraryId, (entry) async {
+    var doc = await _open(libraryId, entry);
     final before = doc.getVersionVector();
     // 重试可能带着已被服务端覆盖的旧快照。跳过它，仍需导入随附的新变更。
     final needsSnapshot =
         snapshot != null &&
         !before.isStrictlyNewerOrEqualThan(snapshot.versionVector);
-    if (needsSnapshot && !doc.importSnapshot(snapshot)) {
-      throw const FormatException('无法应用同步快照');
+    if (needsSnapshot) {
+      final next = rebaseLibrary(doc, snapshot);
+      doc.dispose();
+      doc = entry.document = next;
     }
     // importChanges 会跳过依赖不完整的变更；只允许已知或同批重复的记录不计入新增数。
     final base = needsSnapshot ? doc.getVersionVector() : before;
@@ -481,14 +483,15 @@ class _DocumentStore {
         entry.document = compacted;
         doc.dispose();
       }
-      await _save(
-        entry.document,
-        pending,
-        replaceSnapshot: needsSnapshot || compacted != null,
-      );
+      final replaced = needsSnapshot || compacted != null;
+      await _save(entry.document!, pending, replaceSnapshot: replaced);
+      if (replaced) entry.pages.clear();
       entry.measure();
     }
-    return (versionVector: entry.document.getVersionVector(), changed: changed);
+    return (
+      versionVector: entry.document!.getVersionVector(),
+      changed: changed,
+    );
   });
 
   // 快照向量也是客户端能直接拉增量的下界。只把较早的变更折入快照，
@@ -554,7 +557,7 @@ class _DocumentStore {
       if (!replaceSnapshot) {
         return storage.changes.saveChanges(pending);
       }
-      // 快照裁剪会重写幸存变更的依赖，必须把当前文档的快照和剩余日志一起替换。
+      // 新快照和不在快照内的剩余日志必须一起替换。
       final snapshot = doc.snapshot!;
       final remaining = doc.exportChanges();
       return storage.transaction<void>(
@@ -572,14 +575,17 @@ class _DocumentStore {
     }
   }
 
-  Future<T> withDocument<T>(
+  Future<T> _withEntry<T>(
     String libraryId,
     FutureOr<T> Function(_DocumentEntry entry) action,
   ) {
     if (_closed) return Future.error(StateError('服务端已关闭'));
     return _queues.run(libraryId, () async {
       if (_closed) throw StateError('服务端已关闭');
-      final entry = await _open(libraryId);
+      // 使用中的文档不参加 LRU 淘汰，结束后按完成顺序重新插入。
+      final entry = _entries.remove(libraryId) ?? _DocumentEntry();
+      _bytes -= entry.bytes;
+      entry._idleTimer?.cancel();
       try {
         final result = await action(entry);
         _retain(libraryId, entry);
@@ -592,32 +598,33 @@ class _DocumentStore {
     });
   }
 
-  Future<_DocumentEntry> _open(String libraryId) async {
+  Future<CRDTDocument> _open(String libraryId, _DocumentEntry entry) async {
     if (!_backend.database.autocommit) throw StateError('上次事务未结束');
-    // 使用中的文档不参加 LRU 淘汰，结束后按完成顺序重新插入。
-    final existing = _entries.remove(libraryId);
-    if (existing != null) {
-      _bytes -= existing.bytes;
-      existing._idleTimer?.cancel();
-      return existing;
-    }
+    final existing = entry.document;
+    if (existing != null) return existing;
     _misses++;
     final peers = _backend.peerIdStorageForDocument(libraryId);
     final document = await _backend.readDocument(
       libraryId,
       peerId: await peers.loadOrCreate(),
     );
-    try {
-      libraryHandler(document);
-      return _DocumentEntry(document)..measure();
-    } catch (_) {
-      document.dispose();
-      rethrow;
-    }
+    entry.document = document;
+    libraryHandler(document);
+    entry.measure();
+    return document;
   }
 
   void _retain(String libraryId, _DocumentEntry entry) {
-    if (_closed || _maxDocuments == 0 || entry.bytes > _maxBytes) {
+    // 两份载荷合计放不下时，只保留可独立续传的快照，仍受同一份预算和 TTL 限制。
+    if (entry.bytes > _maxBytes &&
+        entry.pages.hasSnapshot &&
+        entry.pages.bufferedBytes <= _maxBytes) {
+      entry.unload();
+    }
+    if (_closed ||
+        _maxDocuments == 0 ||
+        entry.bytes > _maxBytes ||
+        (entry.document == null && !entry.pages.hasSnapshot)) {
       entry.close();
       return;
     }
@@ -650,9 +657,7 @@ class _DocumentStore {
 }
 
 class _DocumentEntry {
-  _DocumentEntry(this.document);
-
-  CRDTDocument document;
+  CRDTDocument? document;
   final pages = PullPages();
   Timer? _idleTimer;
   int _documentBytes = 0;
@@ -660,11 +665,12 @@ class _DocumentEntry {
 
   // 仅在加载或成功写入后统计原始载荷，不为每次分页重新序列化整个文档。
   void measure() {
-    _documentBytes = document.exportChanges().fold<int>(
+    final doc = document!;
+    _documentBytes = doc.exportChanges().fold<int>(
       0,
       (n, c) => n + c.bytes.length,
     );
-    for (final bytes in document.snapshot?.data.values ?? const <Uint8List>[]) {
+    for (final bytes in doc.snapshot?.data.values ?? const <Uint8List>[]) {
       _documentBytes += bytes.length;
     }
   }
@@ -674,9 +680,16 @@ class _DocumentEntry {
     _idleTimer = Timer(_idleDuration, onIdle);
   }
 
+  void unload() {
+    document?.dispose();
+    document = null;
+    _documentBytes = 0;
+  }
+
   void close() {
     _idleTimer?.cancel();
     _idleTimer = null;
-    document.dispose();
+    unload();
+    pages.clear();
   }
 }

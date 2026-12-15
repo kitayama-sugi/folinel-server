@@ -368,6 +368,88 @@ void main() {
       expect(server.metrics.values, everyElement(isA<int>()));
     });
 
+    test('快照和文档合计超预算时，五片连续下载只加载一次，不超缓存上限', () async {
+      final source = device();
+      libraryHandler(source).dispatch(
+        rowEvent(
+          'folders',
+          ['big'],
+          {'name': 'a' * (3 * 1024 * 1024)},
+          1,
+          create: true,
+        ),
+      );
+      source.takeSnapshot();
+      final snapshot = source.snapshot!;
+      await post('push', encodePushRequest(changes: [], snapshot: snapshot));
+      await server.close();
+      const budget = 4 * 1024 * 1024;
+      await startServer(maxBytes: budget);
+      final incoming = SyncAssembly();
+      for (var index = 0; index < 5; index++) {
+        final page = await post(
+          'pull',
+          encodePullRequest(
+            versionVector: VersionVector({}),
+            paged: true,
+            cursor: incoming.cursor,
+          ),
+        );
+        final data = incoming.add(page['chunk'] as Map<String, Object?>);
+        if (index == 4) {
+          expect(Snapshot.fromBytes(data!).id, snapshot.id);
+        } else {
+          expect(data, isNull);
+        }
+        expect(server.metrics['idleBytesEstimated'], lessThanOrEqualTo(budget));
+      }
+      expect(server.metrics['cacheMisses'], 1);
+      expect(server.metrics['idleBytesEstimated'], 0);
+    });
+
+    test('只剩续传快照时替换快照，旧游标从新快照首片恢复', () async {
+      await server.close();
+      await startServer(maxBytes: 1500 * 1024);
+      final source = device();
+      libraryHandler(source).dispatch(
+        rowEvent(
+          'folders',
+          ['big'],
+          {'name': 'a' * syncPageBytes},
+          1,
+          create: true,
+        ),
+      );
+      final incoming = SyncAssembly();
+      Future<Map<String, Object?>> fragment() async {
+        final page = await post(
+          'pull',
+          encodePullRequest(
+            versionVector: VersionVector({}),
+            paged: true,
+            cursor: incoming.cursor,
+          ),
+        );
+        return page['chunk'] as Map<String, Object?>;
+      }
+
+      await post(
+        'push',
+        encodePushRequest(changes: [], snapshot: source.takeSnapshot()),
+      );
+      final first = await fragment();
+      expect(incoming.add(first), isNull);
+      addFolders(source, 2, 2);
+      final next = source.takeSnapshot();
+      await post('push', encodePushRequest(changes: [], snapshot: next));
+      final replacement = await fragment();
+      expect(replacement['offset'], 0);
+      expect(replacement['digest'], isNot(first['digest']));
+      incoming.clear();
+      expect(incoming.add(replacement), isNull);
+      expect(Snapshot.fromBytes(incoming.add(await fragment())!).id, next.id);
+    });
+
     test('第 501 条只更新阅读进度，跨快照和重启仍只拉一次增量', () async {
       final phone = device();
       final reader = device();

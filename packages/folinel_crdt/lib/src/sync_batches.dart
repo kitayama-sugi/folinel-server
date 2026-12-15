@@ -137,7 +137,38 @@ final class SyncAssembly {
 final class PullPages {
   String? _key;
   SyncBlob? _blob;
+  VersionVector? _snapshotVersion;
   int get bufferedBytes => _blob?.bytes.length ?? 0;
+  bool get hasSnapshot => _snapshotVersion != null;
+
+  void clear() {
+    _key = null;
+    _blob = null;
+    _snapshotVersion = null;
+  }
+
+  /// 调用方按库串行读写，替换快照时必须同步清除此缓存。
+  Map<String, Object?>? resumeSnapshot(Map<String, Object?> request) {
+    final version = _snapshotVersion;
+    if (version == null ||
+        request['paged'] != true ||
+        decodePullRequest(request).isStrictlyNewerOrEqualThan(version)) {
+      return null;
+    }
+    return _fragment(request);
+  }
+
+  Map<String, Object?> _fragment(Map<String, Object?> request) {
+    final blob = _blob!;
+    final cursor = request['cursor'];
+    final offset = cursor is Map && cursor['digest'] == blob.digest
+        ? cursor['offset']
+        : 0;
+    if (offset is! int) throw const FormatException('无效断点');
+    final result = blob.chunk(offset);
+    if (offset + syncChunkBytes >= blob.bytes.length) clear();
+    return {'chunk': result, 'more': true};
+  }
 
   Map<String, Object?> read(CRDTDocument doc, Map<String, Object?> request) {
     final client = decodePullRequest(request);
@@ -146,39 +177,22 @@ final class PullPages {
     final needsSnapshot =
         snapshot != null &&
         !client.isStrictlyNewerOrEqualThan(snapshot.versionVector);
-    final pending = doc.exportChangesNewerThan(client);
     if (request['paged'] != true) {
       return encodePullResponse(
         versionVector: vector,
-        changes: pending,
+        changes: doc.exportChangesNewerThan(client),
         snapshot: needsSnapshot ? snapshot : null,
       );
     }
-    Map<String, Object?> fragment(String key, SyncBlob Function() create) {
-      if (_key != key) {
-        _blob = create();
-        _key = key;
-      }
-      final blob = _blob!;
-      final cursor = request['cursor'];
-      final offset = cursor is Map && cursor['digest'] == blob.digest
-          ? cursor['offset']
-          : 0;
-      if (offset is! int) throw const FormatException('无效断点');
-      final result = blob.chunk(offset);
-      if (offset + syncChunkBytes >= blob.bytes.length) {
-        _blob = null;
-        _key = null;
-      }
-      return {'chunk': result, 'more': true};
-    }
-
     if (needsSnapshot) {
-      return fragment(
-        's:${snapshot.id}',
-        () => SyncBlob('snapshot', snapshot.toBytes()),
-      );
+      if (_key != 's:${snapshot.id}') {
+        _blob = SyncBlob('snapshot', snapshot.toBytes());
+        _snapshotVersion = snapshot.versionVector;
+        _key = 's:${snapshot.id}';
+      }
+      return _fragment(request);
     }
+    final pending = doc.exportChangesNewerThan(client);
     final header = base64Encode(vector.toBytes());
     final overhead = header.length + 64;
     if (overhead >= syncPageBytes) throw const FormatException('同步版本过大');
@@ -186,10 +200,12 @@ final class PullPages {
     if (ordered.isNotEmpty &&
         (ordered.first.bytes.length + 32) * 4 ~/ 3 + overhead > syncPageBytes) {
       final first = ordered.first;
-      return fragment(
-        'c:${first.id}',
-        () => SyncBlob('change', first.toBytes()),
-      );
+      if (_key != 'c:${first.id}') {
+        _blob = SyncBlob('change', first.toBytes());
+        _snapshotVersion = null;
+        _key = 'c:${first.id}';
+      }
+      return _fragment(request);
     }
     final page = _pages(ordered, overhead, true).firstOrNull;
     final changes = page?['changes'] as List<String>? ?? const <String>[];
