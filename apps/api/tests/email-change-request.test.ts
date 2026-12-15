@@ -72,8 +72,15 @@ function mockRequest(
   let sent = false;
   let nativeCalled = false;
   let reads = 0;
+  const records = new Map<string, unknown[]>();
   const query = vi.fn(async (statement: unknown, _parameters?: unknown[]) => {
     const text = sqlText(statement);
+    if (
+      text.includes('from "verification"') &&
+      text.startsWith('select') &&
+      text.includes('"value"')
+    )
+      return { rows: [...records.values()] };
     if (text.includes('from "blocked_email_domain"')) {
       return {
         rows:
@@ -148,29 +155,47 @@ function mockRequest(
   const factory = vi
     .spyOn(authConfig, 'createTransactionAuth')
     .mockImplementation((database) => {
+      const internalAdapter = {
+        findVerificationValue: findValue,
+        deleteVerificationByIdentifier: removeValue,
+        createVerificationValue: createValue,
+      };
       createValue.mockImplementation(
         async (data: {
           value: string;
           identifier: string;
           expiresAt: Date;
         }) => {
-          if (options.metadataError) throw new Error('不应回显的申请记录错误');
+          const interval = data.value === 'cooldown';
+          if (interval && options.metadataError)
+            throw new Error('不应回显的申请记录错误');
           await database
             .insert(verification)
             .values({ id: 'request-id', ...data });
-          if (options.metadataResult === 'missing') return null;
-          return {
-            id: 'interval-record',
+          if (interval && options.metadataResult === 'missing') return null;
+          const row = {
+            id: interval ? 'interval-record' : 'otp-record',
             ...data,
             value:
-              options.metadataResult === 'other_value' ? 'wrong' : data.value,
+              interval && options.metadataResult === 'other_value'
+                ? 'wrong'
+                : data.value,
             identifier:
-              options.metadataResult === 'other_identifier'
+              interval && options.metadataResult === 'other_identifier'
                 ? 'email-change-request:other-user'
                 : data.identifier,
             createdAt: new Date(),
             updatedAt: new Date(),
           };
+          records.set(row.id, [
+            row.id,
+            row.identifier,
+            row.value,
+            row.expiresAt,
+            row.createdAt,
+            row.updatedAt,
+          ]);
+          return row;
         },
       );
       removeValue.mockImplementation(async (identifier: string) => {
@@ -181,10 +206,9 @@ function mockRequest(
       requestOtp.mockImplementation(
         async (input: { body: { newEmail: string } }) => {
           nativeCalled = true;
-          await database.insert(verification).values({
-            id: 'unit-otp-id',
+          await internalAdapter.createVerificationValue({
             identifier: 'unit-native-otp',
-            value: 'unit-hash:0',
+            value: `${'a'.repeat(43)}:0`,
             expiresAt: new Date(Date.now() + 600_000),
           });
           if (options.nativeError)
@@ -212,11 +236,7 @@ function mockRequest(
       return {
         api: { getSession, requestEmailChangeEmailOTP: requestOtp },
         $context: Promise.resolve({
-          internalAdapter: {
-            findVerificationValue: findValue,
-            deleteVerificationByIdentifier: removeValue,
-            createVerificationValue: createValue,
-          },
+          internalAdapter,
         }),
       } as unknown as ReturnType<typeof authConfig.createTransactionAuth>;
     });
@@ -278,10 +298,10 @@ describe('申请更换自己的邮箱', () => {
     ]);
     expect(result.data.newEmail).toBe('new@example.com');
     expect(Number.isFinite(Date.parse(result.data.expiresAt))).toBe(true);
-    expect(transaction.factory).toHaveBeenCalledExactlyOnceWith(
-      expect.anything(),
-      { readOnlySession: true },
-    );
+    expect(transaction.factory).toHaveBeenCalledTimes(2);
+    expect(transaction.factory).toHaveBeenCalledWith(expect.anything(), {
+      readOnlySession: true,
+    });
     expect(transaction.requestOtp).toHaveBeenCalledExactlyOnceWith({
       body: { newEmail: 'new@example.com' },
       headers: new Headers(bearerHeaders),
@@ -289,7 +309,7 @@ describe('申请更换自己的邮箱', () => {
     expect(transaction.limit.mock.calls[0]?.[0]).toBe('actor-user');
     expect(transaction.sender.mock.calls[0]?.[0]).toBe('new@example.com');
     expect(transaction.sender).toHaveBeenCalledOnce();
-    const stored = transaction.createValue.mock.calls[0]?.[0];
+    const stored = transaction.createValue.mock.calls[1]?.[0];
     expect(stored.value).toBe('cooldown');
     expect(stored.identifier).toBe('email-change-request:actor-user');
     const statements = transaction.query.mock.calls.map(([statement]) =>
@@ -332,7 +352,7 @@ describe('申请更换自己的邮箱', () => {
           })
         ).status,
       ).toBe(200);
-      expect(transaction.createValue.mock.calls[0]?.[0].identifier).toBe(
+      expect(transaction.createValue.mock.calls[1]?.[0].identifier).toBe(
         'email-change-request:actor-user',
       );
     },
@@ -581,8 +601,8 @@ describe('申请更换自己的邮箱', () => {
     const statements = transaction.query.mock.calls.map(([statement]) =>
       sqlText(statement),
     );
-    expect(statements).toContain('rollback');
-    expect(statements).not.toContain('commit');
+    expect(statements).toContain('rollback to prepare_otp');
+    expect(statements.filter((s) => s === 'begin')).toHaveLength(1);
     expect(
       statements.some((statement) =>
         statement.includes('insert into "audit_event"'),
@@ -603,7 +623,7 @@ describe('申请更换自己的邮箱', () => {
       sqlText(statement),
     );
     expect(statements).toContain('rollback');
-    expect(statements).not.toContain('commit');
+    expect(statements.at(-1)).toBe('rollback');
   });
 
   it.each([

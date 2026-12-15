@@ -21,6 +21,7 @@ export function createSqliteRegistrationService(store: Database) {
       store.transaction(async (transaction) => {
         const auth = createSqliteAuth(transaction);
         return work({
+          tx: transaction,
           auth,
           readUser: async () => {
             const rows = await transaction

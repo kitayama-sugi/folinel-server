@@ -10,9 +10,19 @@ if (!Number.isInteger(port) || port < 1 || port > 65535)
 
 const maintenance = new StorageMaintenance(db);
 try {
-  await openDatabase();
+  const database = await openDatabase();
+  const metrics = setInterval(() => {
+    console.info(
+      JSON.stringify({
+        event: 'sqlite_metrics',
+        rssBytes: process.memoryUsage.rss(),
+        ...database.metrics(),
+      }),
+    );
+  }, 60000).unref();
   const app = createApp(authHandler)
     .onStop(async () => {
+      clearInterval(metrics);
       await maintenance.stop();
       await closeDatabase();
     })

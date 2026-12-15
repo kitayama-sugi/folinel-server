@@ -6,8 +6,12 @@ import type { Database } from '../db/sqlite/runtime';
 import { db } from '../db/sqlite/runtime';
 import { user } from '../db/sqlite/schema';
 import { sendPasswordResetCode } from '../email/smtp';
-import { createTransactionAuth, EMAIL_OTP_EXPIRES_IN_SECONDS } from './config';
-import { createStoredEmailOtp } from './otp-creation';
+import { createTransactionAuth } from './config';
+import {
+  prepareEmailOtp,
+  publishEmailOtp,
+  withDeliverySlot,
+} from './otp-creation';
 
 const emailInput = z.string().trim().toLowerCase().pipe(z.email().max(254));
 export const passwordResetRequestLimiter = new RateLimiterMemory({
@@ -87,82 +91,66 @@ export async function requestPasswordResetCode(
         );
       throw error;
     }
-    return await database.transaction(
-      async (transaction): Promise<RequestResult> => {
-        // 尚无用户行时也串行化同邮箱请求，事务结束释放，不建立申请编号。
-        const current = await readUser(transaction, email);
-        assertEligible(current);
-        // 禁用域名仅限制注册／更换邮箱，不影响已有账号找回密码。
-        const scoped = createTransactionAuth(transaction);
-        const context = await scoped.$context;
-        const identifier = `password-reset-request:${email}`;
-        const previous =
-          await context.internalAdapter.findVerificationValue(identifier);
-        if (previous) {
-          if (
-            !Number.isFinite(previous.createdAt.getTime()) ||
-            !Number.isFinite(previous.expiresAt.getTime()) ||
-            previous.createdAt.getTime() > Date.now() ||
-            previous.identifier !== identifier ||
-            previous.value !== 'cooldown'
-          )
-            throw new Error('找回密码发送间隔数据异常。');
-          const remaining = previous.createdAt.getTime() + 60_000 - Date.now();
-          if (previous.expiresAt.getTime() > Date.now() && remaining > 0)
-            throw new RequestRejected('limited', Math.ceil(remaining / 1000));
-        }
-        const expiresAt = new Date(
-          Date.now() + EMAIL_OTP_EXPIRES_IN_SECONDS * 1000,
-        );
-        const otp = await createStoredEmailOtp(scoped, {
-          email,
-          type: 'forget-password',
-          minimumExpiresAt: expiresAt,
-        });
-        await context.internalAdapter.deleteVerificationByIdentifier(
-          identifier,
-        );
-        const interval = await context.internalAdapter.createVerificationValue({
-          identifier,
-          value: 'cooldown',
-          expiresAt,
-        });
-        const savedInterval =
-          await context.internalAdapter.findVerificationValue(identifier);
-        if (
-          !interval ||
-          !savedInterval ||
-          interval.identifier !== identifier ||
-          interval.value !== 'cooldown' ||
-          interval.expiresAt.getTime() !== expiresAt.getTime() ||
-          !Number.isFinite(interval.createdAt.getTime()) ||
-          interval.createdAt.getTime() <
-            expiresAt.getTime() - EMAIL_OTP_EXPIRES_IN_SECONDS * 1000 ||
-          interval.createdAt.getTime() > Date.now() ||
-          savedInterval.id !== interval.id ||
-          savedInterval.identifier !== identifier ||
-          savedInterval.value !== 'cooldown' ||
-          savedInterval.createdAt.getTime() !== interval.createdAt.getTime() ||
-          savedInterval.expiresAt.getTime() !== expiresAt.getTime()
-        )
-          throw new Error('找回密码发送间隔保存失败。');
-        try {
-          await sendPasswordResetCode(email, otp);
-        } catch {
-          throw new RequestRejected('delivery_failed');
-        }
-        const after = await readUser(transaction, email);
-        if (JSON.stringify(after) !== JSON.stringify(current))
-          throw new Error('找回密码发码改变了账号状态。');
-        assertEligible(after);
-        if (expiresAt.getTime() <= Date.now())
-          throw new Error('找回密码发码超过有效期。');
-        return {
-          status: 'sent',
-          data: { expiresAt: expiresAt.toISOString(), resendAfter: 60 },
-        };
-      },
-    );
+    return await withDeliverySlot<RequestResult>(async (reserve) => {
+      const { current, prepared } = await database.transaction(
+        async (transaction) => {
+          const current = await readUser(transaction, email);
+          assertEligible(current);
+          // 禁用域名仅限制注册／更换邮箱，不影响已有账号找回密码。
+          const scoped = createTransactionAuth(transaction);
+          const context = await scoped.$context;
+          const identifier = `password-reset-request:${email}`;
+          const previous =
+            await context.internalAdapter.findVerificationValue(identifier);
+          if (previous) {
+            if (
+              !Number.isFinite(previous.createdAt.getTime()) ||
+              !Number.isFinite(previous.expiresAt.getTime()) ||
+              previous.createdAt.getTime() > Date.now() ||
+              previous.identifier !== identifier ||
+              previous.value !== 'cooldown'
+            )
+              throw new Error('找回密码发送间隔数据异常。');
+            const remaining =
+              previous.createdAt.getTime() + 60_000 - Date.now();
+            if (previous.expiresAt.getTime() > Date.now() && remaining > 0)
+              throw new RequestRejected('limited', Math.ceil(remaining / 1000));
+          }
+          if (!reserve(identifier)) throw new RequestRejected('limited', 1);
+          const prepared = await prepareEmailOtp(
+            transaction,
+            scoped,
+            identifier,
+            () =>
+              scoped.api.createVerificationOTP({
+                body: { email, type: 'forget-password' },
+              }),
+          );
+          return { current, prepared };
+        },
+      );
+      try {
+        await sendPasswordResetCode(email, prepared.code);
+      } catch {
+        throw new RequestRejected('delivery_failed');
+      }
+      return database.transaction(
+        async (transaction): Promise<RequestResult> => {
+          const after = await readUser(transaction, email);
+          assertEligible(after);
+          if (JSON.stringify(after) !== JSON.stringify(current))
+            throw new Error('找回密码发码改变了账号状态。');
+          await publishEmailOtp(transaction, prepared);
+          return {
+            status: 'sent',
+            data: {
+              expiresAt: prepared.expiresAt.toISOString(),
+              resendAfter: 60,
+            },
+          };
+        },
+      );
+    });
   } catch (error) {
     if (error instanceof RequestRejected)
       return {

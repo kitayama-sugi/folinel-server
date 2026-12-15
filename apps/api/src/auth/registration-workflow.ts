@@ -1,17 +1,19 @@
 import { RateLimiterMemory, RateLimiterRes } from 'rate-limiter-flexible';
 import { z } from 'zod';
+import type { SqliteTransaction } from '../db/sqlite/client';
 import { trackEmailDelivery } from '../email/delivery-context';
 import { sendRegistrationCode } from '../email/smtp';
-import {
-  EMAIL_OTP_ALLOWED_ATTEMPTS,
-  EMAIL_OTP_EXPIRES_IN_SECONDS,
-} from './options';
+import { EMAIL_OTP_ALLOWED_ATTEMPTS } from './options';
 import {
   inspectOtpFailure,
   type OtpObservation,
   readStoredOtpState,
 } from './otp-attempts';
-import { createStoredEmailOtp } from './otp-creation';
+import {
+  prepareEmailOtp,
+  publishEmailOtp,
+  withDeliverySlot,
+} from './otp-creation';
 import type { createSqliteAuth } from './sqlite';
 
 // 注册证明与密码保存只维护一份流程；存储接入仅提供本流程实际用到的事务操作。
@@ -24,6 +26,7 @@ export interface RegistrationUser {
   updatedAt: Date;
 }
 interface RegistrationTransaction {
+  tx: SqliteTransaction;
   auth: ReturnType<typeof createSqliteAuth>;
   readUser(): Promise<RegistrationUser | null>;
   isDomainBlocked(): Promise<boolean>;
@@ -139,67 +142,64 @@ async function requestRegistrationCode(
   const email = parsed.data;
   try {
     await consume(registrationCodeLimiter, email);
-    return await database.transaction(
-      email,
-      async (transaction): Promise<CodeResult> => {
-        assertEligible(await transaction.readUser());
-        await checkDomain(transaction);
-        const scoped = transaction.auth;
-        const context = await scoped.$context;
-        const identifier = `registration-request:${email}`;
-        const previous =
-          await context.internalAdapter.findVerificationValue(identifier);
-        if (previous && previous.expiresAt.getTime() > Date.now()) {
-          const remaining = previous.createdAt.getTime() + 60_000 - Date.now();
-          if (!Number.isFinite(remaining) || previous.identifier !== identifier)
-            throw new Error('注册发送间隔数据异常。');
-          if (remaining > 0)
-            throw new RegistrationRejected(
-              'limited',
-              Math.ceil(remaining / 1000),
-            );
-        }
-        const expiresAt = new Date(
-          Date.now() + EMAIL_OTP_EXPIRES_IN_SECONDS * 1000,
-        );
-        const otp = await createStoredEmailOtp(scoped, {
-          email,
-          type: 'sign-in',
-          minimumExpiresAt: expiresAt,
-        });
-        await context.internalAdapter.deleteVerificationByIdentifier(
-          identifier,
-        );
-        const interval = await context.internalAdapter.createVerificationValue({
-          identifier,
-          value: 'cooldown',
-          expiresAt,
-        });
-        if (
-          !interval ||
-          interval.identifier !== identifier ||
-          interval.value !== 'cooldown' ||
-          interval.expiresAt.getTime() !== expiresAt.getTime()
-        )
-          throw new Error('注册发送间隔保存失败。');
-        try {
-          const delivery = await trackEmailDelivery(() =>
-            sendRegistrationCode(email, otp),
+    return await withDeliverySlot<CodeResult>(async (reserve) => {
+      const prepared = await database.transaction(
+        email,
+        async (transaction) => {
+          assertEligible(await transaction.readUser());
+          await checkDomain(transaction);
+          const scoped = transaction.auth;
+          const context = await scoped.$context;
+          const identifier = `registration-request:${email}`;
+          const previous =
+            await context.internalAdapter.findVerificationValue(identifier);
+          if (previous && previous.expiresAt.getTime() > Date.now()) {
+            const remaining =
+              previous.createdAt.getTime() + 60_000 - Date.now();
+            if (
+              !Number.isFinite(remaining) ||
+              previous.identifier !== identifier
+            )
+              throw new Error('注册发送间隔数据异常。');
+            if (remaining > 0)
+              throw new RegistrationRejected(
+                'limited',
+                Math.ceil(remaining / 1000),
+              );
+          }
+          if (!reserve(identifier))
+            throw new RegistrationRejected('limited', 1);
+          return prepareEmailOtp(transaction.tx, scoped, identifier, () =>
+            scoped.api.createVerificationOTP({
+              body: { email, type: 'sign-in' },
+            }),
           );
-          if (delivery.deliveryFailed) throw new Error('未确认邮件投递成功。');
-        } catch {
-          throw new RegistrationRejected('delivery_failed');
-        }
-        assertEligible(await transaction.readUser());
-        await checkDomain(transaction);
-        if (expiresAt.getTime() <= Date.now())
-          throw new Error('注册发码已经超过有效期。');
-        return {
-          status: 'sent',
-          data: { expiresAt: expiresAt.toISOString(), resendAfter: 60 },
-        };
-      },
-    );
+        },
+      );
+      try {
+        const delivery = await trackEmailDelivery(() =>
+          sendRegistrationCode(email, prepared.code),
+        );
+        if (delivery.deliveryFailed) throw new Error('未确认邮件投递成功。');
+      } catch {
+        throw new RegistrationRejected('delivery_failed');
+      }
+      return database.transaction(
+        email,
+        async (transaction): Promise<CodeResult> => {
+          assertEligible(await transaction.readUser());
+          await checkDomain(transaction);
+          await publishEmailOtp(transaction.tx, prepared);
+          return {
+            status: 'sent',
+            data: {
+              expiresAt: prepared.expiresAt.toISOString(),
+              resendAfter: 60,
+            },
+          };
+        },
+      );
+    });
   } catch (error) {
     return rejected(error);
   }

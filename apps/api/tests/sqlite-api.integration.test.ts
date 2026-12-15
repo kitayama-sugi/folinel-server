@@ -15,9 +15,6 @@ import { openSqliteStore } from '../src/db/sqlite/store';
 import * as smtp from '../src/email/smtp';
 import { syncDatabaseName } from '../src/routes/library/database-name';
 import { codeCreationLimiter } from '../src/routes/memberships/access';
-import { SYNC_NOTIFICATION_MAX_VERSION } from '../src/routes/sync-notifications/service';
-import { createSyncNotificationStreamHub } from '../src/routes/sync-notifications/stream-hub';
-import * as streamRuntime from '../src/routes/sync-notifications/stream-runtime';
 
 function required<T>(value: T): NonNullable<T> {
   assert.ok(value !== undefined && value !== null, '缺少预期的测试结果。');
@@ -26,7 +23,6 @@ function required<T>(value: T): NonNullable<T> {
 let directory: string;
 let store: Awaited<ReturnType<typeof openSqliteStore>>;
 let app: ReturnType<typeof createApp>;
-let hub: ReturnType<typeof createSyncNotificationStreamHub>;
 const password = 'SqliteFullMigration123!';
 const nextPassword = 'SqliteNextPassword456!';
 type Actor = {
@@ -119,9 +115,6 @@ async function json(response: Response, status = 200) {
       total: number;
       codes: { id: string; code: string }[];
       users: { id: string }[];
-      version: string;
-      changedAt: string | null;
-      hasChanges: boolean;
       events: { createdAt: string }[];
       nextCursor: string | null;
     };
@@ -170,14 +163,11 @@ beforeEach(async () => {
   vi.spyOn(smtp, 'sendRegistrationCode').mockResolvedValue();
   vi.spyOn(smtp, 'sendPasswordResetCode').mockResolvedValue();
   vi.spyOn(smtp, 'sendEmailChangeCode').mockResolvedValue();
-  hub = createSyncNotificationStreamHub();
   app = createApp(authHandler, {
     docsEnabled: false,
-    syncNotificationStreamHub: hub,
   });
 });
 afterEach(async () => {
-  await hub.stop();
   await store.close();
   vi.restoreAllMocks();
   actors.length = 0;
@@ -185,13 +175,13 @@ afterEach(async () => {
 });
 
 describe('SQLite 全量 HTTP：认证、账户与权限', () => {
-  const tursoAccess = '/api/v1/account/library/crdt-access';
+  const crdtAccess = '/api/v1/account/library/crdt-access';
   const ownerHeader = 'x-folinel-sync-owner';
   it('CRDT 选库只返回当前 Bearer 的账号，忽略外部选库头和 Cookie', async () => {
     const owner = await seed();
     const other = await seed('admin');
     for (const actor of [owner, other]) {
-      const response = await request(tursoAccess, actor, 'GET', undefined, {
+      const response = await request(crdtAccess, actor, 'GET', undefined, {
         [ownerHeader]: actor === owner ? other.id : owner.id,
       });
       expect(response.status).toBe(200);
@@ -219,17 +209,17 @@ describe('SQLite 全量 HTTP：认证、账户与权限', () => {
         )
       ).user.id,
     ).toBe(other.id);
-    const cookieOnly = await request(tursoAccess, undefined, 'GET', undefined, {
+    const cookieOnly = await request(crdtAccess, undefined, 'GET', undefined, {
       cookie,
       [ownerHeader]: owner.id,
     });
     expect(cookieOnly.status).toBe(401);
     expect(cookieOnly.headers.get(ownerHeader)).toBeNull();
     await json(await request('/api/auth/sign-out', owner, 'POST', {}));
-    const revoked = await request(tursoAccess, owner);
+    const revoked = await request(crdtAccess, owner);
     expect(revoked.status).toBe(401);
     expect(revoked.headers.get(ownerHeader)).toBeNull();
-    expect((await request(tursoAccess, activeOther)).status).toBe(200);
+    expect((await request(crdtAccess, activeOther)).status).toBe(200);
   });
   it('CRDT 拒绝停用账号及过期会话，失败时不返回选库头', async () => {
     const banned = await seed('user', { banned: true });
@@ -244,7 +234,7 @@ describe('SQLite 全量 HTTP：认证、账户与权限', () => {
       [banned, 403],
       [unbound, 401],
     ] as const) {
-      const response = await request(tursoAccess, actor);
+      const response = await request(crdtAccess, actor);
       expect(response.status).toBe(status);
       expect(response.headers.get(ownerHeader)).toBeNull();
       expect(response.headers.get('cache-control')).toBe('no-store');
@@ -478,6 +468,37 @@ describe('SQLite 全量 HTTP：后台与会员', () => {
         ),
       );
       expect(result.data.users.map((u) => u.id)).toEqual([actor.id]);
+    }
+  });
+  it('字面搜索合并中文和 Unicode 结果，大小写展开、空页和权限范围不变', async () => {
+    const actor = await seed('admin');
+    await store.transaction(async (tx) => {
+      await tx.insert(tables.user).values(
+        ['中文I', 'İ', 'ΟΣ', 'K', 'I'].map((name, index) => ({
+          name,
+          id: `mixed-${index}`,
+          email: `${index}@example.test`,
+          role: index === 4 ? ('admin' as const) : ('user' as const),
+        })),
+      );
+    });
+    for (const [keyword, indices] of [
+      ['i', [0, 1]],
+      ['中文i', [0]],
+      ['i\u0307', [1]],
+      ['ος', [2]],
+      ['οσ', []],
+      ['k', [3]],
+    ] as const) {
+      const path = `/api/admin/v1/users?keyword=${encodeURIComponent(keyword)}`;
+      const page = (await json(await request(path, actor))).data;
+      expect(page.users.map((u) => u.id)).toEqual(
+        indices.map((i) => `mixed-${i}`),
+      );
+      const empty = (await json(await request(`${path}&offset=100`, actor)))
+        .data;
+      expect(empty.total).toBe(indices.length);
+      expect(empty.users).toEqual([]);
     }
   });
   it('停用撤销会话、恢复不复活会话，管理员不能停用自己／超管', async () => {
@@ -755,73 +776,7 @@ describe('SQLite 全量 HTTP：后台与会员', () => {
   });
 });
 
-describe('SQLite 全量 HTTP：同步与审计', () => {
-  it('初始版本、并发发布、重开后的持久版本和超前比较', async () => {
-    const actor = await seed();
-    expect(
-      (await json(await request('/api/v1/account/sync-notifications', actor)))
-        .data,
-    ).toEqual({ version: '0', changedAt: null, hasChanges: false });
-    const results = await Promise.all(
-      Array.from({ length: 8 }, () =>
-        request('/api/v1/account/sync-notifications', actor, 'POST'),
-      ),
-    );
-    const versions = await Promise.all(
-      results.map(async (r) => (await json(r)).data.version),
-    );
-    expect(new Set(versions).size).toBe(8);
-    await store.close();
-    store = await openSqliteStore(join(directory, 'api.sqlite'));
-    vi.mocked(db.transaction).mockImplementation(store.transaction);
-    expect(
-      (
-        await json(
-          await request(
-            '/api/v1/account/sync-notifications?afterVersion=8',
-            actor,
-          ),
-        )
-      ).data.hasChanges,
-    ).toBe(false);
-    expect(
-      (
-        await request(
-          '/api/v1/account/sync-notifications?afterVersion=9',
-          actor,
-        )
-      ).status,
-    ).toBe(409);
-  });
-  it('版本跨过 JS 安全整数仍精确，int64 上限失败原子保留', async () => {
-    const actor = await seed();
-    await store.transaction(async (tx) => {
-      await tx
-        .insert(tables.syncNotificationState)
-        .values({ userId: actor.id, version: 9007199254740991n });
-    });
-    expect(
-      (
-        await json(
-          await request('/api/v1/account/sync-notifications', actor, 'POST'),
-        )
-      ).data.version,
-    ).toBe('9007199254740992');
-    await store.transaction(async (tx) => {
-      await tx
-        .update(tables.syncNotificationState)
-        .set({ version: SYNC_NOTIFICATION_MAX_VERSION })
-        .where(eq(tables.syncNotificationState.userId, actor.id));
-    });
-    expect(
-      (await request('/api/v1/account/sync-notifications', actor, 'POST'))
-        .status,
-    ).toBe(500);
-    expect(
-      (await json(await request('/api/v1/account/sync-notifications', actor)))
-        .data.version,
-    ).toBe(SYNC_NOTIFICATION_MAX_VERSION.toString());
-  });
+describe('SQLite 全量 HTTP：审计和历史存储约束', () => {
   it.each(['0', '01', '-1', '1.5', '9223372036854775808', '1\0'])(
     '数据库拒绝非法通知版本 %s',
     async (version) => {
@@ -884,43 +839,6 @@ describe('SQLite 全量 HTTP：同步与审计', () => {
       ),
     );
     expect(filtered.data.events).toHaveLength(0);
-  });
-  it('SSE 初始状态、提交后通知、另一账号隔离与撤销后拒绝重连', async () => {
-    const actor = await seed(),
-      other = await seed();
-    const abort = new AbortController();
-    const opened = await hub.open({
-      authorization: `Bearer ${actor.token}`,
-      signal: abort.signal,
-    });
-    expect(opened.status).toBe('opened');
-    if (opened.status !== 'opened') throw new Error('连接失败');
-    const reader = opened.stream.getReader();
-    expect((await reader.read()).value).toMatchObject({
-      event: 'sync-notification',
-      data: { data: { version: '0' } },
-    });
-    await json(
-      await request('/api/v1/account/sync-notifications', other, 'POST'),
-    );
-    await json(
-      await request('/api/v1/account/sync-notifications', actor, 'POST'),
-    );
-    expect((await reader.read()).value).toMatchObject({
-      event: 'sync-notification',
-      data: { data: { version: '1' } },
-    });
-    abort.abort();
-    await reader.cancel();
-    await json(await request('/api/auth/sign-out', actor, 'POST', {}));
-    expect(
-      (
-        await hub.open({
-          authorization: `Bearer ${actor.token}`,
-          signal: new AbortController().signal,
-        })
-      ).status,
-    ).toBe('unauthorized');
   });
 });
 
@@ -1191,7 +1109,51 @@ describe('SQLite 关键写入故障与提交失败原子性', () => {
   });
 });
 
-describe('SQLite 并发与通知提交边界', () => {
+describe('SQLite 并发与用户筛选', () => {
+  it.each(['reset', 'change'] as const)(
+    '%s 慢投递释放队列，投递中账号停用不发布新码',
+    async (kind) => {
+      const actor = await seed();
+      const entered = Promise.withResolvers<void>();
+      const delivery = Promise.withResolvers<void>();
+      const sender =
+        kind === 'reset'
+          ? smtp.sendPasswordResetCode
+          : smtp.sendEmailChangeCode;
+      vi.mocked(sender).mockImplementationOnce(async () => {
+        entered.resolve();
+        await delivery.promise;
+      });
+      const invoke = () =>
+        kind === 'reset'
+          ? request('/api/v1/auth/password-reset/request', undefined, 'POST', {
+              email: actor.email,
+            })
+          : request('/api/v1/account/email-change/request', actor, 'POST', {
+              newEmail: 'pending@example.test',
+            });
+      const sending = invoke();
+      await entered.promise;
+      try {
+        expect((await invoke()).status).toBe(429);
+        await store.transaction(async (tx) => {
+          await tx
+            .update(tables.user)
+            .set({ banned: true })
+            .where(eq(tables.user.id, actor.id));
+        });
+      } finally {
+        delivery.resolve();
+      }
+      expect((await sending).status).toBe(403);
+      expect(sender).toHaveBeenCalledOnce();
+      expect(
+        await store.transaction(async (tx) =>
+          tx.select().from(tables.verification),
+        ),
+      ).toEqual([]);
+    },
+  );
   it('两个用户确认相同目标邮箱只允许一个成功，不覆盖另一账号', async () => {
     const a = await seed(),
       b = await seed();
@@ -1220,59 +1182,6 @@ describe('SQLite 并发与通知提交边界', () => {
       tx.select().from(tables.user).where(eq(tables.user.email, target)),
     );
     expect(owners).toHaveLength(1);
-  });
-  it('通知提交失败不发信号、不递增持久版本，清除故障后恢复', async () => {
-    const actor = await seed();
-    await json(
-      await request('/api/v1/account/sync-notifications', actor, 'POST'),
-    );
-    const signal = vi.spyOn(streamRuntime, 'publishSyncSignal');
-    await store.transaction(async (tx) => {
-      await tx.run(sql`create table signal_parent(id integer primary key)`);
-      await tx.run(
-        sql`create table signal_child(id integer references signal_parent(id) deferrable initially deferred)`,
-      );
-      await tx.run(
-        sql`create trigger fail_signal_commit after update on sync_notification_state begin insert into signal_child values(1); end`,
-      );
-    });
-    expect(
-      (await request('/api/v1/account/sync-notifications', actor, 'POST'))
-        .status,
-    ).toBe(500);
-    expect(signal).not.toHaveBeenCalled();
-    expect(
-      (await json(await request('/api/v1/account/sync-notifications', actor)))
-        .data.version,
-    ).toBe('1');
-    await store.transaction(async (tx) => {
-      await tx.run(sql`drop trigger fail_signal_commit`);
-    });
-    expect(
-      (
-        await json(
-          await request('/api/v1/account/sync-notifications', actor, 'POST'),
-        )
-      ).data.version,
-    ).toBe('2');
-    expect(signal).toHaveBeenCalledOnce();
-  });
-  it('真实 SSE 持续复核原 Bearer，撤销后发送终止事件', async () => {
-    const actor = await seed();
-    const result = await hub.open({
-      authorization: `Bearer ${actor.token}`,
-      signal: new AbortController().signal,
-    });
-    if (result.status !== 'opened') throw new Error('流未打开');
-    const reader = result.stream.getReader();
-    await reader.read();
-    await json(await request('/api/auth/sign-out', actor, 'POST', {}));
-    await hub.refresh();
-    expect((await reader.read()).value).toMatchObject({
-      event: 'sync-error',
-      data: { error: { code: 'UNAUTHORIZED' } },
-    });
-    await reader.cancel();
   });
   it('关键词跨批次查询保持总数和分页，普通管理员仍看不到管理角色', async () => {
     const admin = await seed('admin');

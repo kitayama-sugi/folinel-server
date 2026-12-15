@@ -71,7 +71,7 @@ afterEach(async () => {
 });
 
 describe('删除设备及会话管理，保留基础认证', () => {
-  it('普通基础会话无需设备关联即可查询、选库和发布通知', async () => {
+  it('普通基础会话无需设备关联即可查询和选库', async () => {
     const current = await request('/api/auth/get-session');
     expect(current.status).toBe(200);
     expect(await current.json()).toMatchObject({
@@ -82,11 +82,15 @@ describe('删除设备及会话管理，保留基础认证', () => {
       200,
     );
     expect(
-      (await request('/api/v1/account/sync-notifications', 'POST')).status,
-    ).toBe(200);
-    expect(
       (await request('/api/v1/account/library/crdt-access', 'GET', '')).status,
     ).toBe(401);
+  });
+
+  it('有效会话也不能再读写旧通知或建立旧 SSE', async () => {
+    const path = '/api/v1/account/sync-notifications';
+    expect((await request(path)).status).toBe(404);
+    expect((await request(path, 'POST')).status).toBe(404);
+    expect((await request(`${path}/stream`)).status).toBe(404);
   });
 
   it('连续登录超过两次不受设备限额、不替换旧会话，退出只撤销当前会话', async () => {

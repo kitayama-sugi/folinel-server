@@ -28,7 +28,6 @@ const runtime = await import('../../src/db/sqlite/runtime');
 const { createApp } = await import('../../src/app');
 const { authHandler } = await import('../../src/auth/config');
 let app: ReturnType<typeof createApp> | undefined;
-const abort = new AbortController();
 try {
   await initializeSqliteDatabase(process.env.SQLITE_DATABASE_PATH);
   await runtime.openDatabase();
@@ -69,10 +68,10 @@ try {
   for (const path of [
     '/api/auth/get-session',
     '/api/v1/account/memberships',
-    '/api/v1/account/sync-notifications',
+    '/api/v1/account/library/crdt-access',
   ])
     assert.equal((await send(path, 'GET', undefined, token)).status, 200);
-  // 手机通过扫码授权第二台桌面；真实 Bun HTTP 验证领取后可收 SSE／补拉内容。
+  // 手机通过扫码授权第二台桌面；真实 Bun HTTP 验证领取后可访问本人内容库。
   const requested = await send('/api/v1/auth/qr-login/requests', 'POST', {});
   assert.equal(requested.status, 200);
   const qr = (
@@ -120,36 +119,6 @@ try {
   assert.equal(third.status, 200);
   assert.ok(third.headers.get('set-auth-token'));
   assert.equal(third.headers.get('set-device-token'), null);
-  const stream = await fetch(
-    `${origin}/api/v1/account/sync-notifications/stream`,
-    {
-      headers: { authorization: `Bearer ${desktopToken}` },
-      signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15000)]),
-    },
-  );
-  assert.equal(stream.status, 200);
-  assert.match(stream.headers.get('content-type') ?? '', /text\/event-stream/);
-  assert.ok(stream.body);
-  const reader = stream.body.getReader();
-  const decoder = new TextDecoder();
-  let text = '';
-  while (!text.includes('"version":"0"')) {
-    const chunk = await reader.read();
-    assert.equal(chunk.done, false);
-    text += decoder.decode(chunk.value);
-  }
-  const published = await send(
-    '/api/v1/account/sync-notifications',
-    'POST',
-    undefined,
-    token,
-  );
-  assert.equal(published.status, 200);
-  while (!text.includes('"version":"1"')) {
-    const chunk = await reader.read();
-    assert.equal(chunk.done, false);
-    text += decoder.decode(chunk.value);
-  }
   assert.equal(
     (
       await send(
@@ -165,8 +134,6 @@ try {
     (await send('/api/v1/account/library/mutations', 'POST', {}, token)).status,
     404,
   );
-  abort.abort();
-  await reader.cancel().catch(() => {});
   assert.equal(
     (await send('/api/auth/sign-out', 'POST', {}, token)).status,
     200,
@@ -176,10 +143,9 @@ try {
     401,
   );
   console.info(
-    'Bun SQLite 完整入口、密码登录、账户查询、持久版本、SSE 和退出通过。',
+    'Bun SQLite 完整入口、密码登录、账户查询、扫码授权、选库和退出通过。',
   );
 } finally {
-  abort.abort();
   await app?.stop(true);
   await runtime.closeDatabase();
   nodemailer.createTransport = originalTransport;

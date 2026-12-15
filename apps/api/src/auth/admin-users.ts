@@ -5,10 +5,12 @@ import {
   eq,
   gt,
   gte,
+  inArray,
   isNull,
   lte,
   or,
   type SQL,
+  sql,
 } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Database } from '../db/sqlite/runtime';
@@ -108,11 +110,49 @@ export async function listAdminUsers(
           conditions.push(gte(user.createdAt, new Date(filter.createdFrom)));
         if (filter.createdTo !== undefined)
           conditions.push(lte(user.createdAt, new Date(filter.createdTo)));
-        const where = and(...conditions);
-        // SQLite 内置 lower 仅折叠 ASCII。关键词按 Unicode 小写作字面包含比较，
-        // 同一事务内分批扫描已获授权的记录，只保留当前页，避免一次加载全量资料。
+        const scope = and(...conditions);
+        const keyword = filter.keyword?.toLowerCase();
+        // SQLite 只折叠 ASCII，基本汉字无需折叠。其它字符（包括嵌入的 NUL）
+        // 交给 JS 做完整 Unicode 比较。GLOB 使用固定范围，不接收用户输入。
+        const unusual = sql`(${user.name} glob '*[^ -~一-鿿]*' or ${user.email} glob '*[^ -~一-鿿]*'
+          or instr(${user.name}, char(0)) or instr(${user.email}, char(0)))`;
+        const literal =
+          keyword === undefined
+            ? undefined
+            : sql`(instr(lower(${user.name}), ${keyword}) or instr(lower(${user.email}), ${keyword}))`;
+        const matches = (
+          record: { name: string; email: string },
+          value: string,
+        ) =>
+          record.name.toLowerCase().includes(value) ||
+          record.email.toLowerCase().includes(value);
         const readPage = async () => {
-          if (filter.keyword === undefined) {
+          const exceptions =
+            keyword === undefined
+              ? []
+              : await transaction
+                  .select({ id: user.id, name: user.name, email: user.email })
+                  .from(user)
+                  .where(and(scope, unusual))
+                  .limit(257);
+          if (keyword === undefined || exceptions.length <= 256) {
+            const ids =
+              keyword === undefined
+                ? []
+                : exceptions
+                    .filter((row) => matches(row, keyword))
+                    .map((row) => row.id);
+            const where = and(
+              scope,
+              keyword === undefined
+                ? undefined
+                : or(
+                    exceptions.length
+                      ? and(sql`not ${unusual}`, literal)
+                      : literal,
+                    ids.length ? inArray(user.id, ids) : undefined,
+                  ),
+            );
             const records = await transaction
               .select(pageFields)
               .from(user)
@@ -126,7 +166,7 @@ export async function listAdminUsers(
               .where(where);
             return { records, totalRow };
           }
-          const keyword = filter.keyword.toLowerCase();
+          // 特殊字符记录很多时限制绑定参数和内存，仍由 SQL 先排除普通未命中行。
           const records: Array<{
             id: string;
             email: string;
@@ -142,18 +182,15 @@ export async function listAdminUsers(
               .from(user)
               .where(
                 and(
-                  where,
+                  scope,
+                  or(literal, unusual),
                   afterId === undefined ? undefined : gt(user.id, afterId),
                 ),
               )
               .orderBy(asc(user.id))
               .limit(256);
             for (const { name, ...record } of batch) {
-              if (
-                !name.toLowerCase().includes(keyword) &&
-                !record.email.toLowerCase().includes(keyword)
-              )
-                continue;
+              if (!matches({ name, email: record.email }, keyword)) continue;
               if (total >= filter.offset && records.length < filter.limit)
                 records.push(record);
               total += 1;

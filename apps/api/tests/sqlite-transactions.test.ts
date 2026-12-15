@@ -72,9 +72,17 @@ describe('SQLite 单实例事务队列与恢复', () => {
       return (await tx.select().from(user)).length;
     });
     expect(order).toEqual(['first-start']);
+    expect(store.metrics()).toMatchObject({ pending: 2, started: 1 });
     release.release();
     expect(await Promise.all([first, second, third])).toEqual([1, 2, 2]);
     expect(order).toEqual(['first-start', 'first-end', 'second', 'third']);
+    expect(store.metrics()).toEqual({
+      pending: 0,
+      started: 3,
+      rejected: 0,
+      waitUs: expect.any(Number),
+    });
+    expect(store.metrics().waitUs).toBeGreaterThan(0);
   });
   it('队列满立即拒绝且回调永不执行，完成后容量恢复', async () => {
     const store = await open({ maxPending: 1 });
@@ -92,6 +100,7 @@ describe('SQLite 单实例事务队列与恢复', () => {
     await expect(store.transaction(rejected)).rejects.toMatchObject({
       code: 'SQLITE_QUEUE_FULL',
     });
+    expect(store.metrics().rejected).toBe(1);
     release.release();
     await Promise.all([first, second]);
     expect(

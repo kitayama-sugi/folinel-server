@@ -46,11 +46,11 @@ const baselineTables = [
   'sync_notification_state',
 ];
 
-async function verifyHistory(tx: SqliteTransaction, allowUpgrade: boolean) {
+export function migrationState(
+  recorded: Array<{ hash: string; created_at: number }>,
+  allowUpgrade: boolean,
+) {
   const expected = readMigrationFiles({ migrationsFolder });
-  const recorded = await tx.all<{ hash: string; created_at: number }>(
-    sql`select hash, created_at from __drizzle_migrations order by created_at`,
-  );
   // 当前已发布的 SQLite 业务库起点为 0003。显式升级也验证完整前缀。
   if (
     recorded.length < 4 ||
@@ -68,11 +68,19 @@ async function verifyHistory(tx: SqliteTransaction, allowUpgrade: boolean) {
   if (recorded.length >= 7) tables.push('device_code');
   if (recorded.length >= 10)
     tables.push('ai_subscription', 'ai_period', 'ai_request', 'ai_ledger');
+  return { tables, pending: recorded.length < expected.length };
+}
+
+async function verifyHistory(tx: SqliteTransaction, allowUpgrade: boolean) {
+  const recorded = await tx.all<{ hash: string; created_at: number }>(
+    sql`select hash, created_at from __drizzle_migrations order by created_at`,
+  );
+  const { tables, pending } = migrationState(recorded, allowUpgrade);
   for (const table of tables)
     await tx.all(sql`select * from ${sql.identifier(table)} limit 0`);
   if ((await tx.all(sql`pragma foreign_key_check`)).length)
     throw new Error('SQLite 外键检查失败。');
-  return recorded.length < expected.length;
+  return pending;
 }
 
 // 启动仅读取迁移记录。升级已有文件需要显式执行维护命令。

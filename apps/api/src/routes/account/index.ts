@@ -6,7 +6,6 @@ import { errorResponseModel } from '../../libs/error-model';
 import { libraryRoutes } from '../library';
 import { accountMembershipRoutes } from '../memberships';
 import { accountRedemptionRoutes } from '../redemption-codes';
-import { accountSyncNotificationRoutes } from '../sync-notifications';
 import { passwordRoutes } from './password';
 
 export const accountRoutes = new Elysia({ prefix: '/api/v1/account' })
@@ -14,7 +13,6 @@ export const accountRoutes = new Elysia({ prefix: '/api/v1/account' })
   .use(passwordRoutes)
   .use(accountMembershipRoutes)
   .use(accountRedemptionRoutes)
-  .use(accountSyncNotificationRoutes)
   .post(
     '/email-change/request',
     {

@@ -24,6 +24,11 @@ describe('在线 OpenAPI 文档开关', () => {
     );
     const spec = (await response.json()) as { paths: Record<string, unknown> };
     expect(
+      Object.keys(spec.paths).some((path) =>
+        path.includes('sync-notifications'),
+      ),
+    ).toBe(false);
+    expect(
       Object.keys(spec.paths).filter((path) =>
         path.startsWith('/api/v1/account/library'),
       ),

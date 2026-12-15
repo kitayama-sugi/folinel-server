@@ -1,8 +1,4 @@
-import {
-  type ElysiaOpenAPIConfig,
-  openapi,
-  type toOpenAPISchema,
-} from '@elysia/openapi';
+import { type ElysiaOpenAPIConfig, openapi } from '@elysia/openapi';
 import { authOpenApiSchema } from '../auth/config';
 
 type DocumentPaths = NonNullable<
@@ -11,7 +7,6 @@ type DocumentPaths = NonNullable<
 
 interface OpenApiOptions {
   enabled: boolean;
-  additionalPaths: ReturnType<typeof toOpenAPISchema>['paths'];
 }
 
 export function readDocsEnabled(): boolean {
@@ -317,10 +312,7 @@ const authModelSchemas = Object.fromEntries(
   }),
 );
 
-export function createOpenApiPlugin({
-  enabled,
-  additionalPaths,
-}: OpenApiOptions) {
+export function createOpenApiPlugin({ enabled }: OpenApiOptions) {
   return openapi({
     enabled,
     path: '/docs',
@@ -334,7 +326,7 @@ export function createOpenApiPlugin({
       // Better Auth generator 的 schema 类型比 OpenAPI 标准声明宽，运行时结构兼容。
       components: { ...authComponents, schemas: authModelSchemas } as never,
       // 公开生成器声明仍为 OpenAPI 3.0，插件配置却要求 3.0／3.1 交集；实际结构另由全文契约测试验证。
-      paths: { ...authPaths, ...additionalPaths } as DocumentPaths,
+      paths: { ...authPaths } as DocumentPaths,
       tags: [
         {
           name: '认证',
@@ -344,7 +336,8 @@ export function createOpenApiPlugin({
         { name: '管理', description: '使用管理账号访问的接口' },
         {
           name: '内容库',
-          description: '本人文章、归类、批注、阅读位置与跨设备同步',
+          description:
+            '复核本人会话并获取 CRDT 内容库身份，内容推拉与通知由同步服务处理。',
         },
         { name: '账户', description: '当前登录账号的安全资料操作' },
         {

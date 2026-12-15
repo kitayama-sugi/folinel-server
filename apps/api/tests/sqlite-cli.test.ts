@@ -38,7 +38,7 @@ function run(script: string, path?: string) {
 }
 
 describe('SQLite 显式初始化命令与 Bun 运行时', () => {
-  it('Bun 完整 HTTP 入口在 SQLite 上注册、登录、接收 SSE 并退出', async () => {
+  it('Bun 完整 HTTP 入口在 SQLite 上注册、登录、选库并退出', async () => {
     const result = await run('tests/fixtures/sqlite-api-http.ts');
     expect(result.code, result.output).toBe(0);
     expect(result.output).toContain('Bun SQLite 完整入口');
@@ -58,6 +58,18 @@ describe('SQLite 显式初始化命令与 Bun 运行时', () => {
     expect(result.output).toContain('请显式设置 SQLITE_DATABASE_PATH');
     expect(readdirSync(directory)).toEqual([]);
   });
+  it('部署预检拒绝缺失文件且不建库，现有库只读检查通过', async () => {
+    const path = join(directory, 'check.sqlite');
+    expect((await run('scripts/check-sqlite.ts', path)).code).toBe(1);
+    expect(readdirSync(directory)).toEqual([]);
+    expect((await run('scripts/init-sqlite.ts', path)).code).toBe(0);
+    const before = readFileSync(path);
+    expect(await run('scripts/check-sqlite.ts', path)).toEqual({
+      code: 0,
+      output: 'current\n',
+    });
+    expect(readFileSync(path)).toEqual(before);
+  }, 30000);
   it('显式新文件初始化成功，重复运行拒绝且文件保持原样', async () => {
     const path = join(directory, 'auth.sqlite');
     const created = await run('scripts/init-sqlite.ts', path);

@@ -53,6 +53,10 @@ export async function openSqliteStore(
   const queue = new PQueue({ concurrency: 1 });
   const context = new AsyncLocalStorage<{ active: boolean }>();
   const waiting = new Set<AbortController>();
+  let started = 0;
+  let waitUs = 0;
+  let rejected = 0;
+  const metrics = () => ({ pending: waiting.size, started, waitUs, rejected });
   let state: 'open' | 'closing' | 'closed' | 'failed' = 'open';
   let closing: Promise<void> | undefined;
 
@@ -120,11 +124,14 @@ export async function openSqliteStore(
         state === 'failed' ? 'SQLITE_UNAVAILABLE' : 'SQLITE_CLOSED',
       );
     if (input.signal?.aborted) throw new SqliteStoreError('SQLITE_CANCELLED');
-    if (queue.size >= maxPending)
+    if (queue.size >= maxPending) {
+      rejected++;
       throw new SqliteStoreError('SQLITE_QUEUE_FULL');
+    }
 
     const controller = new AbortController();
-    const deadline = performance.now() + waitTimeoutMs;
+    const enqueued = performance.now();
+    const deadline = enqueued + waitTimeoutMs;
     const cancel = () =>
       controller.abort(new SqliteStoreError('SQLITE_CANCELLED'));
     const timer = setTimeout(
@@ -143,8 +150,11 @@ export async function openSqliteStore(
         async () => {
           // p-queue 的运行中取消会提前释放槽位；只能让它取消尚未运行的任务。
           stopWaiting();
-          if (performance.now() >= deadline)
+          const now = performance.now();
+          if (now >= deadline)
             throw new SqliteStoreError('SQLITE_WAIT_TIMEOUT');
+          started++;
+          waitUs += Math.round((now - enqueued) * 1000);
           return run(work);
         },
         { signal: controller.signal },
@@ -171,5 +181,5 @@ export async function openSqliteStore(
     })();
     return closing;
   }
-  return { transaction, close };
+  return { transaction, close, metrics };
 }

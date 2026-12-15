@@ -363,7 +363,7 @@ describe('SQLite 注册 HTTP 与事务（隔离文件及 SMTP 替身）', () => 
     expect(await snapshot()).toEqual(before);
     await successful(await confirm(otp));
   });
-  it('邮件等待期间其他连接看不到未提交的验证码或账号', async () => {
+  it('邮件等待期间同一队列可服务其他账号，同邮箱不能重复发送或提前确认', async () => {
     let release!: () => void;
     let started!: () => void;
     const pending = new Promise<void>((resolve) => {
@@ -381,6 +381,20 @@ describe('SQLite 注册 HTTP 与事务（隔离文件及 SMTP 替身）', () => 
     try {
       expect(await database.db.select().from(verification)).toEqual([]);
       expect(await database.db.select().from(user)).toEqual([]);
+      expect((await post('resend', { email })).status).toBe(429);
+      const other = 'independent@example.test';
+      await issue(other);
+      expect(
+        await store.transaction((tx) =>
+          tx
+            .select()
+            .from(verification)
+            .then((rows) => rows.length),
+        ),
+      ).toBe(2);
+      const code = vi.mocked(smtp.sendRegistrationCode).mock.calls[0]?.[1];
+      if (!code) throw new Error('未进入投递阶段。');
+      expect((await confirm(code)).status).toBe(400);
     } finally {
       release();
     }
