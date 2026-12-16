@@ -28,6 +28,7 @@ class _SseSession {
       'GET',
       baseUri.resolve('/api/v1/account/library/crdt/events'),
     )..headers[HttpHeaders.authorizationHeader] = bearer;
+    request.headers[syncProtocolHeader] = syncProtocolVersion;
     if (clientId != null) request.headers[syncClientHeader] = clientId;
     try {
       final response = await client
@@ -106,7 +107,10 @@ void main() {
     Future<void> access(String id) async {
       final response = await http.post(
         baseUri.resolve('/api/v1/account/library/crdt/pull'),
-        headers: {HttpHeaders.authorizationHeader: 'Bearer $id'},
+        headers: {
+          HttpHeaders.authorizationHeader: 'Bearer $id',
+          syncProtocolHeader: syncProtocolVersion,
+        },
         body: jsonEncode(encodePullRequest(versionVector: VersionVector({}))),
       );
       expect(response.statusCode, 200);
@@ -145,6 +149,81 @@ void main() {
       body: jsonEncode(encodePullRequest(versionVector: VersionVector({}))),
     );
     expect(badVersion.statusCode, HttpStatus.upgradeRequired);
+  });
+
+  test('正文缺失拒绝提交，上传后重试同一批文章和问答，重启后仍可读取', () async {
+    Future<http.Response> post(String path, Map<String, Object?> data) =>
+        http.post(
+          baseUri.resolve('/api/v1/account/library/crdt/$path'),
+          headers: {
+            HttpHeaders.authorizationHeader: bearer,
+            HttpHeaders.contentTypeHeader: 'application/json',
+            syncProtocolHeader: syncProtocolVersion,
+          },
+          body: utf8.encode(jsonEncode(data)),
+        );
+    const text = '## 同步测试';
+    final key = articleBodyKey(text, shared: false);
+    final document = CRDTDocument(documentId: libraryId);
+    addTearDown(document.dispose);
+    libraryHandler(document).dispatchAll([
+      rowEvent('library_entries', ['entry'], {'id': 'entry'}, 1, create: true),
+      rowEvent(
+        'content_bodies',
+        ['entry'],
+        {'entry_id': 'entry', 'body_key': key},
+        1,
+        create: true,
+      ),
+      rowEvent(
+        'ai_conversations',
+        ['thread'],
+        {'id': 'thread', 'scope_entry_id': 'entry'},
+        1,
+        create: true,
+      ),
+      rowEvent(
+        'ai_messages',
+        ['reply'],
+        {'id': 'reply', 'conversation_id': 'thread', 'body_key': key},
+        1,
+        create: true,
+      ),
+    ]);
+    final push = encodePushRequest(changes: document.exportChanges());
+    final missing = await post('push', push);
+    expect(missing.statusCode, HttpStatus.conflict);
+    expect(jsonDecode(missing.body), {'missingBody': key});
+    final put = await post('body/put', {'key': key, 'markdown': text});
+    expect(put.statusCode, HttpStatus.ok);
+    expect(
+      (await post('body/get', {'key': key})).statusCode,
+      HttpStatus.notFound,
+    );
+    final retry = await post('push', push);
+    expect(retry.statusCode, HttpStatus.ok);
+    expect(jsonDecode(retry.body)['changed'], isTrue);
+    await server.close();
+    await startServer();
+    final get = await post('body/get', {'key': key});
+    expect(get.statusCode, HttpStatus.ok);
+    expect(jsonDecode(utf8.decode(get.bodyBytes)), {
+      'key': key,
+      'markdown': text,
+    });
+    final pull = await post(
+      'pull',
+      encodePullRequest(versionVector: VersionVector({})),
+    );
+    expect(pull.statusCode, HttpStatus.ok);
+    final payload = decodePullResponse(
+      jsonDecode(pull.body) as Map<String, Object?>,
+    );
+    final replica = CRDTDocument(documentId: libraryId);
+    addTearDown(replica.dispose);
+    final handler = libraryHandler(replica);
+    replica.import(snapshot: payload.snapshot, changes: payload.changes);
+    expect(handler.value[rowKey('ai_messages', ['reply'])]['body_key'][2], key);
   });
 
   test('push, SSE notification, and pull sync between two documents', () async {

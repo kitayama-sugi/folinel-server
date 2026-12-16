@@ -4,6 +4,7 @@
 library;
 
 export 'src/library_document.dart';
+export 'src/article_body.dart';
 export 'src/sync_batches.dart';
 export 'src/sync_protocol.dart';
 

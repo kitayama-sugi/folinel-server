@@ -8,6 +8,7 @@ import 'package:crdt_lf_sqlite/crdt_lf_sqlite.dart';
 import 'package:folinel_crdt/folinel_crdt.dart';
 import 'package:http/http.dart' as http;
 
+import 'src/article_bodies.dart';
 import 'src/database.dart';
 import 'src/document_queue.dart';
 import 'src/sse_hub.dart';
@@ -45,6 +46,7 @@ class CrdtServer {
   final SseHub _sse;
   final HttpServer _http;
   final http.Client? _client;
+  Timer? _bodyGc;
   final _uploads = <(String, String), SyncAssembly>{};
   final _expiry = <(String, String), Timer>{};
   int _uploadBytes = 0;
@@ -143,6 +145,13 @@ class CrdtServer {
         port,
       );
       final server = CrdtServer._(backend, store, sse, listener, client);
+      server._bodyGc = Timer.periodic(const Duration(hours: 6), (_) {
+        try {
+          store.bodies.collect(DateTime.now());
+        } catch (_) {
+          stderr.writeln('正文回收未完成，将在下次维护时重试。');
+        }
+      });
       listener.listen((request) => unawaited(server._handle(request, verify)));
       return server;
     } catch (_) {
@@ -171,13 +180,15 @@ class CrdtServer {
       }
       if (path != '/api/v1/account/library/crdt/push' &&
           path != '/api/v1/account/library/crdt/pull' &&
+          path != '/api/v1/account/library/crdt/body/put' &&
+          path != '/api/v1/account/library/crdt/body/get' &&
           path != '/api/v1/account/library/crdt/events') {
         request.response.statusCode = HttpStatus.notFound;
         await request.response.close();
         return;
       }
       final version = request.headers.value(syncProtocolHeader);
-      if (version != null && version != syncProtocolVersion) {
+      if (version != syncProtocolVersion) {
         await _writeJson(request.response, HttpStatus.upgradeRequired, {
           'error': 'UNSUPPORTED_SYNC_VERSION',
         });
@@ -197,6 +208,27 @@ class CrdtServer {
         return;
       }
 
+      if (path.contains('/crdt/body/') && request.method == 'POST') {
+        final data = await _readJsonBody(request);
+        final key = checkedBodyKey(data['key']);
+        if (path.endsWith('/put')) {
+          final markdown = data['markdown'];
+          if (markdown is! String) throw const FormatException('缺少正文');
+          _store.bodies.put(libraryId, key, markdown);
+          await _writeJson(request.response, HttpStatus.ok, {'key': key});
+        } else {
+          final markdown = _store.bodies.read(libraryId, key);
+          if (markdown == null) {
+            await _safeStatus(request.response, HttpStatus.notFound);
+            return;
+          }
+          await _writeJson(request.response, HttpStatus.ok, {
+            'key': key,
+            'markdown': markdown,
+          });
+        }
+        return;
+      }
       if (path == '/api/v1/account/library/crdt/push' &&
           request.method == 'POST') {
         await _handlePush(request, libraryId);
@@ -214,6 +246,10 @@ class CrdtServer {
       }
       request.response.statusCode = HttpStatus.methodNotAllowed;
       await request.response.close();
+    } on MissingBody catch (error) {
+      await _writeJson(request.response, HttpStatus.conflict, {
+        'missingBody': error.key,
+      });
     } on SyncBusy {
       _busy++;
       await _safeStatus(request.response, HttpStatus.tooManyRequests);
@@ -412,6 +448,7 @@ class CrdtServer {
   }
 
   Future<void> close() async {
+    _bodyGc?.cancel();
     await _http.close(force: true);
     for (final timer in _expiry.values) {
       timer.cancel();
@@ -433,6 +470,7 @@ class _PayloadTooLarge implements Exception {
 /// 按 libraryId 串行化文档读写，空闲自动卸载并定期压缩快照。
 class _DocumentStore {
   _DocumentStore(this._backend, this._maxDocuments, this._maxBytes);
+  late final bodies = ArticleBodies(_backend.database);
 
   final CRDTSqlite _backend;
   final int _maxDocuments;
@@ -554,19 +592,18 @@ class _DocumentStore {
   }) {
     final storage = _backend.storageForDocument(doc.documentId);
     try {
-      if (!replaceSnapshot) {
-        return storage.changes.saveChanges(pending);
-      }
-      // 新快照和不在快照内的剩余日志必须一起替换。
-      final snapshot = doc.snapshot!;
-      final remaining = doc.exportChanges();
-      return storage.transaction<void>(
-        () => storage.snapshots
+      final keys = referencedBodies(libraryHandler(doc).value);
+      return storage.transaction<void>(() {
+        bodies.publish(doc.documentId, keys);
+        if (!replaceSnapshot) return storage.changes.saveChanges(pending);
+        final snapshot = doc.snapshot!;
+        final remaining = doc.exportChanges();
+        return storage.snapshots
             .clear()
             .chain((_) => storage.snapshots.saveSnapshot(snapshot))
             .chain((_) => storage.changes.clear())
-            .chain((_) => storage.changes.saveChanges(remaining)),
-      );
+            .chain((_) => storage.changes.saveChanges(remaining));
+      });
     } catch (_) {
       // SQLite 在最外层 RELEASE 遇到读锁时仍可能保留事务。适配器同步执行，
       // 在交回事件循环、其他文档复用连接之前撤销这次提交。

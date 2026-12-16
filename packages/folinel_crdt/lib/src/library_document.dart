@@ -34,6 +34,9 @@ const _parents = {
   'parent_id': 'folders',
   'tag_id': 'tags',
   'annotation_id': 'annotations',
+  'scope_entry_id': 'library_entries',
+  'conversation_id': 'ai_conversations',
+  'message_id': 'ai_messages',
 };
 
 Iterable<String> _references(Map row) sync* {
@@ -241,7 +244,7 @@ final class _LibraryRows extends UnmodifiableMapBase<String, dynamic> {
   }
 }
 
-/// 内容表的稳定主键。字段使用 SQLite 的存储格式，不同步本机缓存、AI 或设置。
+/// 正文只同步引用；本机搜索缓存、生成草稿和服务配置不进入日志。
 const libraryKeys = <String, List<String>>{
   'library_entries': ['id'],
   'content_bodies': ['entry_id'],
@@ -252,6 +255,9 @@ const libraryKeys = <String, List<String>>{
   'reading_positions': ['entry_id'],
   'annotations': ['id'],
   'thought_texts': ['annotation_id', 'writer'],
+  'ai_conversations': ['id'],
+  'ai_messages': ['id'],
+  'ai_message_sources': ['message_id', 'number'],
 };
 
 String rowKey(String table, List<Object?> keys) => jsonEncode([table, ...keys]);
