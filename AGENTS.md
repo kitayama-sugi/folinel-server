@@ -1,5 +1,9 @@
 # folinel-server 开发约定
 
+## 官网诊断（2026-12-16）
+
+官网与 `/status` 在相邻 folinel-website 独立静态发布。超级管理员通过后台控制页面、限时测试和独立 SSE。诊断不接触用户内容，正式 Dart 通知、鉴权和连接额度不变。公网诊断路径与 Caddy 配套维护，默认只提供基础状态。详见 README.md。
+
 ## SSE 连接回收（2026-12-14）
 
 用户已授权修复并重新部署 SSE 连接回收，保留现有账号与内容。每客户端保留一条 SSE；实测 `HttpResponse.done` 和连接元数据都不能可靠报告对端断开。服务端通过官方 `HttpResponse.detachSocket` 写出 HTTP 响应头，再监听真实 socket 的 EOF／错误；SSE 使用合法的 close-delimited 响应，不手写 HTTP 头或复制网络协议。断开、写入失败、超时和停服均幂等释放名额；握手前保留名额，同账号 16 条／全局 512 条仅限制活动 SSE，不是设备台数。Flutter 手动同步复用连接，重复活动信号不绕过已安排的退避；正常更新使用 `existing`，不得清空业务库。

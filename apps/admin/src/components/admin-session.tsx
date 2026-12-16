@@ -12,6 +12,7 @@ import {
   LogOut,
   ArrowUpRight,
   ShieldCheck,
+  Activity,
 } from "lucide-react"
 import { api, ApiError } from "@/lib/api"
 import { authClient } from "@/lib/auth-client"
@@ -26,6 +27,7 @@ import { UsersPage } from "./users-page"
 import { CodesPage } from "./codes-page"
 import { DomainsPage } from "./domains-page"
 import { AuditPage } from "./audit-page"
+import { DiagnosticsPage } from "./diagnostics-page"
 
 function SignOutButton() {
   const [busy, setBusy] = useState(false)
@@ -106,6 +108,7 @@ export function AdminSession() {
   )
 }
 const pages = [
+  { id: "diagnostics", label: "网络诊断", icon: Activity },
   { id: "users", label: "用户管理", icon: Users },
   { id: "codes", label: "兑换码", icon: Ticket },
   { id: "domains", label: "邮箱域名", icon: Globe2 },
@@ -188,7 +191,9 @@ function Workspace({ profile }: { profile: AdminProfile }) {
             <Appearance />
           </header>
           <main id="main-content" className="workspace-main">
-            {page === "users" ? (
+            {page === "diagnostics" ? (
+              <DiagnosticsPage />
+            ) : page === "users" ? (
               <UsersPage profile={profile} />
             ) : page === "codes" ? (
               <CodesPage />

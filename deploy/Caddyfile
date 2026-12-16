@@ -1,5 +1,29 @@
 # API 与两个同源代理共享压缩规则；SSE 直接转发。
 (folinel_api) {
+	@probes path /api/v1/diagnostics/*
+	handle @probes {
+		route {
+			header Cache-Control "no-store"
+			request_header X-Folinel-Probe-Ip {remote_host}
+			request_body {
+				max_size 70KB
+			}
+			@controlled path /api/v1/diagnostics/ping /api/v1/diagnostics/sync
+			forward_auth @controlled 127.0.0.1:8787 {
+				uri /api/v1/diagnostics/allow
+			}
+			respond /api/v1/diagnostics/ping "ok" 200
+			@syncProbe path /api/v1/diagnostics/sync
+			handle @syncProbe {
+				rewrite * /health
+				reverse_proxy 127.0.0.1:8790 {
+					header_up -Authorization
+					header_up -Cookie
+				}
+			}
+			reverse_proxy 127.0.0.1:8787
+		}
+	}
 	@crdt path /api/v1/account/library/crdt /api/v1/account/library/crdt/*
 	handle @crdt {
 		@crdtCompress {
@@ -43,6 +67,16 @@ admin.whispera.ink {
 }
 
 whispera.ink {
+	@status path /status /status/*
+	handle @status {
+		root * /srv/folinel/site
+		header Cache-Control "no-store"
+		forward_auth 127.0.0.1:8787 {
+			uri /api/v1/diagnostics/page
+		}
+		rewrite /status /status/index.html
+		file_server
+	}
 	# 账号服务与内容同步；其余路径由官网独立发布。
 	@legacyApi path /api /api/* /health
 	handle @legacyApi {

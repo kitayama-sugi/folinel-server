@@ -6,6 +6,10 @@ import { adminRoutes } from './routes/admin';
 import { aiPointsRoutes } from './routes/ai-points';
 import { passwordResetRoutes } from './routes/auth-password-reset';
 import { registrationRoutes } from './routes/auth-registration';
+import {
+  adminDiagnosticsRoutes,
+  diagnosticsRoutes,
+} from './routes/diagnostics';
 import { qrLoginRoutes } from './routes/qr-login';
 import { systemRoutes } from './routes/system';
 
@@ -27,6 +31,8 @@ export function createApp(authHandler?: AuthHandler, options: AppOptions = {}) {
     .use(accountRoutes)
     .use(aiPointsRoutes)
     .use(adminRoutes)
+    .use(adminDiagnosticsRoutes)
+    .use(diagnosticsRoutes)
     .use(systemRoutes)
     .use(createOpenApiPlugin({ enabled: docsEnabled }));
 

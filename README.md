@@ -97,3 +97,12 @@ curl -fsSI https://admin.whispera.ink/
 `folinel.service` 保存账号数据，`folinel-crdt.service` 在 `127.0.0.1:8790` 保存 `/var/lib/folinel-crdt/library.sqlite`。新 Flutter 客户端须同时发布，旧 Turso 客户端不兼容。更新后检查两个服务及后台登录；日志不应包含 Bearer、正文或 AI 输入。
 
 两个服务每分钟向 journald 输出一条聚合 JSON，不开放指标接口。用 `journalctl -u folinel -u folinel-crdt --since '10 min ago' -g '_metrics' -o cat` 查看。`rssBytes`、等待数、活动请求或连接和空闲缓存为瞬时值；请求数、累计耗时、排队时间、容量拒绝数和拉取页数／未压缩 JSON 字节数从进程启动起累计。两次采样的 `waitUs` 差值除以 `started` 差值得到平均排队微秒数，`syncElapsedUs` 与 `syncRequests` 同理。混合快照与增量的旧格式拉取计为快照页，空拉取不计下载页数。
+
+## 官网服务状态与网络诊断
+
+官网仍从 `/srv/folinel/site` 独立发布。将相邻官网项目 `dist/client/` 的内容放入该目录，更新 API、管理后台和 `deploy/Caddyfile`。无需迁移数据库或修改 Flutter。Caddy 对 `/status`、`/status/` 和子路径检查页面开关。关闭时直接访问返回 404。仅在管理后台「网络诊断」向超级管理员开放配置。单进程内存保存开关，API 重启后恢复为展示基础状态、关闭全部主动测试。
+
+- 页面提供 `/api/v1/diagnostics/config` 和 `status`。后者检查当前 Bun 进程及回环地址 `127.0.0.1:8790/health`，不查询业务数据，Dart 结果复用 10 秒。页面本身依赖主站与 API，不提供独立的全站故障监控。
+- 公开测试窗口为 30、60、120 或 240 分钟。路径统一以 `/api/v1/diagnostics/` 开头。`ping` 由 Caddy 应答，`api` 由 Bun 应答，`sync` 由 Caddy 转到 Dart `/health`。其中 `ping` 和 `sync` 先由 API 复核开关及限流，均包含该步骤耗时。部署内网健康检查路径保持不变。
+- `download/{1,16,64,512}` 返回指定 KiB 数的随机二进制，`POST upload` 仅接受 64 KiB 固定测试字符组成的 payload。Caddy 限制诊断请求体为 70 KB，并重写用于限流的来访地址头。API 只在回环监听。默认每个来源每分钟 120 次主动检测，下载全局每秒 8 MiB。如果前置 CDN，共享出口可能触发限流。
+- `events` 为独立的 Bun 诊断 SSE，每 25 秒发送心跳，最多 24 条并发、单来源 2 条、单连接 2 小时。`POST notify` 仅向持有对应随机连接标识的诊断流发送序号。关闭测试窗口、关闭 SSE 或关闭页面时释放已有诊断流。正式 CRDT 连接和内容不参与测试。
