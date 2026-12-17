@@ -59,7 +59,7 @@ nano /etc/folinel/api.env
 
 ```dotenv
 BETTER_AUTH_URL=https://api.whispera.ink
-BETTER_AUTH_TRUSTED_ORIGINS=https://admin.whispera.ink
+BETTER_AUTH_TRUSTED_ORIGINS=https://whispera.ink,https://admin.whispera.ink
 ```
 
 首次部署执行 `bash deploy/systemd.sh new`，账号库、内容库和 SQLite 旁文件必须都不存在。正常更新执行 `bash deploy/systemd.sh existing`，先检查两库文件、完整性和版本，再停服复核，按需显式升级账号库。内容库只允许已知版本，服务启动不建库、不迁移。新装和重建由脚本显式执行内容库 `init`。不要用 `new` 或 `reset` 修复更新失败。
@@ -106,3 +106,5 @@ curl -fsSI https://admin.whispera.ink/
 - 公开测试窗口为 30、60、120 或 240 分钟。路径统一以 `/api/v1/diagnostics/` 开头。`ping` 由 Caddy 应答，`api` 由 Bun 应答，`sync` 由 Caddy 转到 Dart `/health`。其中 `ping` 和 `sync` 先由 API 复核开关及限流，均包含该步骤耗时。部署内网健康检查路径保持不变。
 - `download/{1,16,64,512}` 返回指定 KiB 数的随机二进制，`POST upload` 仅接受 64 KiB 固定测试字符组成的 payload。Caddy 限制诊断请求体为 70 KB，并重写用于限流的来访地址头。API 只在回环监听。默认每个来源每分钟 120 次主动检测，下载全局每秒 8 MiB。如果前置 CDN，共享出口可能触发限流。
 - `events` 为独立的 Bun 诊断 SSE，每 25 秒发送心跳，最多 24 条并发、单来源 2 条、单连接 2 小时。`POST notify` 仅向持有对应随机连接标识的诊断流发送序号。关闭测试窗口、关闭 SSE 或关闭页面时释放已有诊断流。正式 CRDT 连接和内容不参与测试。
+
+官网与管理后台的 HTTPS 来源在认证配置中显式受信；`BETTER_AUTH_TRUSTED_ORIGINS` 支持逗号分隔的额外明确来源。仍保留 Better Auth 的 Origin／CSRF 校验，不为接入官网关闭安全检查。修改此配置后需正常更新并重启 API，无需迁移数据库。
