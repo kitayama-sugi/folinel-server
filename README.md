@@ -98,6 +98,15 @@ curl -fsSI https://admin.whispera.ink/
 
 两个服务每分钟向 journald 输出一条聚合 JSON，不开放指标接口。用 `journalctl -u folinel -u folinel-crdt --since '10 min ago' -g '_metrics' -o cat` 查看。`rssBytes`、等待数、活动请求或连接和空闲缓存为瞬时值；请求数、累计耗时、排队时间、容量拒绝数和拉取页数／未压缩 JSON 字节数从进程启动起累计。两次采样的 `waitUs` 差值除以 `started` 差值得到平均排队微秒数，`syncElapsedUs` 与 `syncRequests` 同理。混合快照与增量的旧格式拉取计为快照页，空拉取不计下载页数。
 
+## 官网下载与定价
+
+超级管理员在后台「官网配置」编辑「客户端下载」和「定价与支付」，确认后两页一起发布。首次更新包含账号库迁移 `0012_site_settings`，仅新增配置表。使用上面的 `existing` 流程，或在开发环境停服后对目标账号库显式执行 `bun run --cwd apps/api db:migrate`。同步发布相邻 `lateron-website` 的 `dist/client/`。现有 Caddy 已代理同源 `/api/*`。此后调整价格和链接无需重建官网。
+
+- `GET /api/v1/releases/latest` 和 `GET /api/v1/pricing` 允许匿名访问，分别返回 `{ data: 下载清单 }` 和 `{ data: 定价覆盖 }`。初始无下载链接、价格使用页面默认值。官网已打开的页面可刷新查看新值，当前查询缓存的有效期为 5 分钟。覆盖文案由各语言页面共用。
+- 版本号与更新时间由管理员填写，发布时间只作记录，不安排定时上线。清空平台链接并发布会移除对应文件信息。仅填写可公开的 HTTPS 地址或以单个 `/` 开头的站内路径，不要填写私密凭据或个人支付会话。安装包由链接目标托管。
+- 关闭早鸟标记不会自动调价；原价留空沿用页面默认值，勾选「隐藏原价」才会隐藏。Pro 和三个 AI 点数包仅提供固定购买链接，未接入下单、收款回调或权益发放。
+- 后台通过 `GET /api/admin/v1/site-settings` 获取 `{ data: { revision, releases, pricing } }`，将编辑后的 `data` 作为 `PUT` 正文整体提交。修订号过期返回 409；成功发布与 `site_settings.updated` 审计同事务提交。仅保存当前配置，单实例 API 提交后更新进程缓存。
+
 ## 官网服务状态与网络诊断
 
 官网仍从 `/srv/folinel/site` 独立发布。将相邻官网项目 `dist/client/` 的内容放入该目录，更新 API、管理后台和 `deploy/Caddyfile`。无需迁移数据库或修改 Flutter。Caddy 对 `/status`、`/status/` 和子路径检查页面开关。关闭时直接访问返回 404。仅在管理后台「网络诊断」向超级管理员开放配置。单进程内存保存开关，API 重启后恢复为展示基础状态、关闭全部主动测试。

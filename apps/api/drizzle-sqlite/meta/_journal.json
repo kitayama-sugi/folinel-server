@@ -85,6 +85,13 @@
       "when": 1797056806508,
       "tag": "0011_remove_device_management",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1797571916907,
+      "tag": "0012_site_settings",
+      "breakpoints": true
     }
   ]
 }

@@ -23,7 +23,7 @@ it('显式移除设备结构，保留账号、密码、基础会话和扫码授�
     await previous.client.execute(
       'create table __drizzle_migrations(id integer primary key autoincrement, hash text not null, created_at numeric)',
     );
-    for (const migration of migrations.slice(0, -1)) {
+    for (const migration of migrations.slice(0, 11)) {
       for (const query of migration.sql) await previous.client.execute(query);
       await previous.client.execute({
         sql: 'insert into __drizzle_migrations(hash,created_at) values(?,?)',

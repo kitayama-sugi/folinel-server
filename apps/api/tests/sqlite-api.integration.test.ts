@@ -174,6 +174,166 @@ afterEach(async () => {
   rmSync(directory, { recursive: true, force: true });
 });
 
+describe('官网发布配置', () => {
+  const admin = '/api/admin/v1/site-settings';
+  const releases = '/api/v1/releases/latest';
+  const pricing = '/api/v1/pricing';
+  const empty = {
+    revision: 0,
+    releases: {
+      version: null,
+      publishedAt: null,
+      releaseNotesUrl: null,
+      artifacts: {},
+    },
+    pricing: {},
+  };
+  const settings = {
+    revision: 0,
+    releases: {
+      version: '1.0.0',
+      publishedAt: '2026-12-20T00:00:00Z',
+      releaseNotesUrl: '/notes/1',
+      artifacts: {
+        'macos-arm64': {
+          url: 'https://cdn.example.test/app.dmg',
+          fileName: 'app.dmg',
+          size: '48 MB',
+          sha256: 'a'.repeat(64),
+        },
+        'android-apk': { url: '/app.apk' },
+      },
+    },
+    pricing: {
+      free: { price: '¥0' },
+      pro: {
+        price: '¥48',
+        earlyBirdActive: false,
+        originalPrice: null,
+        checkoutUrl: 'https://pay.example.test/pro',
+      },
+      packs: {
+        medium: {
+          price: '¥18',
+          points: '450 点',
+          unitPrice: '¥0.04 / 点',
+          featured: false,
+          checkoutUrl: '/pay/medium',
+        },
+      },
+    },
+  };
+
+  it('匿名读取默认值；超管发布后公开接口仅返回各自配置，重建应用后仍可读取和清空', async () => {
+    const owner = await seed('super_admin');
+    expect(await json(await request(releases))).toEqual({
+      data: empty.releases,
+    });
+    expect(await json(await request(pricing))).toEqual({ data: {} });
+    expect(await json(await request(admin, owner))).toEqual({ data: empty });
+    const saved = { ...settings, revision: 1 };
+    expect(await json(await request(admin, owner, 'PUT', settings))).toEqual({
+      data: saved,
+    });
+    expect(await json(await request(pricing))).toEqual({
+      data: settings.pricing,
+    });
+    expect(await json(await request(releases))).toEqual({
+      data: settings.releases,
+    });
+    app = createApp(authHandler);
+    expect(await json(await request(admin, owner))).toEqual({ data: saved });
+    expect(await json(await request(releases))).toEqual({
+      data: settings.releases,
+    });
+    expect(await rows('audit_event')).toMatchObject([
+      {
+        actor_user_id: owner.id,
+        event_type: 'site_settings.updated',
+        target: 'revision:1',
+      },
+    ]);
+    await json(await request(admin, owner, 'PUT', { ...empty, revision: 1 }));
+    expect(await json(await request(pricing))).toEqual({ data: {} });
+    expect(await json(await request(releases))).toEqual({
+      data: empty.releases,
+    });
+  });
+
+  it('匿名、用户和日常管理员不能读写管理配置', async () => {
+    for (const actor of [undefined, await seed(), await seed('admin')]) {
+      await json(await request(admin, actor), actor ? 403 : 401);
+      await json(
+        await request(admin, actor, 'PUT', settings),
+        actor ? 403 : 401,
+      );
+    }
+    expect(await rows('audit_event')).toEqual([]);
+    expect(await json(await request(pricing))).toEqual({ data: {} });
+  });
+
+  it('拒绝不安全链接、未知字段、无效时间和错误类型，原值及审计不变', async () => {
+    const owner = await seed('super_admin');
+    for (const invalid of [
+      ...[
+        'javascript:alert(1)',
+        '//example.test',
+        '/\\example.test',
+        'https://user:pw@example.test',
+        'http://example.test',
+        '/\n/example.test',
+      ].map((checkoutUrl) => ({ pricing: { pro: { checkoutUrl } } })),
+      { pricing: { packs: { small: { featured: 'false' } } } },
+      { pricing: { packs: { xl: {} } } },
+      { pricing: { free: { price: '  ' } } },
+      { releases: { ...empty.releases, publishedAt: '2026-02-30T00:00:00Z' } },
+      {
+        releases: {
+          ...empty.releases,
+          artifacts: { unknown: { url: '/test' } },
+        },
+      },
+      {
+        releases: {
+          ...empty.releases,
+          artifacts: { 'android-apk': { url: 'data:text/plain,test' } },
+        },
+      },
+    ]) {
+      await json(
+        await request(admin, owner, 'PUT', { ...settings, ...invalid }),
+        422,
+      );
+    }
+    expect(await rows('audit_event')).toEqual([]);
+    expect(await json(await request(admin, owner))).toEqual({ data: empty });
+  });
+
+  it('并发发布只有一份成功，审计失败时整个发布回滚', async () => {
+    const owner = await seed('super_admin');
+    const results = await Promise.all(
+      [settings, settings].map((body) => request(admin, owner, 'PUT', body)),
+    );
+    expect(results.map((item) => item.status).sort()).toEqual([200, 409]);
+    expect(await rows('audit_event')).toHaveLength(1);
+    await store.transaction((tx) =>
+      tx.run(
+        sql`create trigger block_site_audit before insert on audit_event begin select raise(abort, 'stop'); end`,
+      ),
+    );
+    await json(
+      await request(admin, owner, 'PUT', { ...empty, revision: 1 }),
+      500,
+    );
+    expect(await json(await request(admin, owner))).toEqual({
+      data: { ...settings, revision: 1 },
+    });
+    expect(await json(await request(pricing))).toEqual({
+      data: settings.pricing,
+    });
+  });
+});
+
 describe('SQLite 全量 HTTP：认证、账户与权限', () => {
   const crdtAccess = '/api/v1/account/library/crdt-access';
   const ownerHeader = 'x-folinel-sync-owner';

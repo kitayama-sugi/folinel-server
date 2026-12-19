@@ -18,6 +18,34 @@ interface DocumentOperation {
 }
 
 describe('在线 OpenAPI 文档开关', () => {
+  it('官网仅公开两个匿名 GET，管理读写声明 Bearer 和修订冲突', async () => {
+    const response = await createApp(undefined, { docsEnabled: true }).handle(
+      new Request('http://localhost/docs/json'),
+    );
+    const { paths } = (await response.json()) as {
+      paths: Record<string, Record<string, DocumentOperation>>;
+    };
+    for (const [url, field] of [
+      ['/api/v1/pricing', 'packs'],
+      ['/api/v1/releases/latest', 'artifacts'],
+    ] as const) {
+      const path = paths[url];
+      expect(Object.keys(path ?? {})).toEqual(['get']);
+      expect(path?.get?.security).toEqual([]);
+      expect(
+        path?.get?.responses[200]?.content['application/json'].schema.properties
+          ?.data?.properties,
+      ).toHaveProperty(field);
+    }
+    expect(paths['/api/admin/v1/site-settings']).toMatchObject({
+      get: { security: [{ bearerAuth: [] }] },
+      put: {
+        security: [{ bearerAuth: [] }],
+        requestBody: expect.any(Object),
+        responses: { 409: expect.any(Object), 422: expect.any(Object) },
+      },
+    });
+  });
   it('CRDT 本人鉴权公开 Bearer、本人库身份和拒绝契约', async () => {
     const response = await createApp(undefined, { docsEnabled: true }).handle(
       new Request('http://localhost/docs/json'),

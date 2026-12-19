@@ -48,6 +48,7 @@ describe('SQLite 启动版本检查只读且不自动迁移', () => {
     "update __drizzle_migrations set hash='wrong'",
     'drop table sync_notification_state',
     'drop table device_code',
+    'drop table site_settings',
   ])('不完整结构明确拒绝：%s', async (statement) => {
     await store.transaction(async (tx) => {
       await tx.run(sql.raw(statement));
@@ -108,8 +109,8 @@ const oldContentTables = () =>
     ),
   );
 
-it.each([3, 4, 5, 6, 7, 8])(
-  '从 000%i 显式升级保留域名和账号的通知版本',
+it.each([3, 4, 5, 6, 7, 8, 11])(
+  '从迁移 %i 显式升级保留域名和账号的通知版本',
   async (version) => {
     await openPreviousVersion(version);
     await store.transaction(async (tx) => {

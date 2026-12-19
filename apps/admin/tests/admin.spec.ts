@@ -34,6 +34,85 @@ async function logout(page: Page) {
   ).toBeVisible()
 }
 
+test("官网配置：发布下载、价格与跳转链接，刷新后保留，清空恢复默认", async ({
+  page,
+  request,
+}) => {
+  await login(page)
+  await page.getByRole("link", { name: "官网配置" }).click()
+  const publish = async () => {
+    await page.getByRole("button", { name: "发布到官网" }).click()
+    await page.getByRole("button", { name: "确认发布" }).click()
+    await expect(page.getByText("已发布到官网")).toBeVisible()
+  }
+  const version = page.getByLabel("版本号", { exact: true })
+  await page.getByLabel("更新日志链接").fill("javascript:alert(1)")
+  await page.getByRole("button", { name: "发布到官网" }).click()
+  await expect(page.getByLabel("更新日志链接")).toBeFocused()
+  await page.getByRole("button", { name: "撤销修改" }).click()
+  await expect(page.getByLabel("更新日志链接")).toHaveValue("")
+  await version.fill("1.2.3")
+  await page.getByLabel("更新日志链接").fill("/changelog")
+  await page
+    .getByLabel("macOS · Apple 芯片 下载链接")
+    .fill("https://cdn.example.test/arm.dmg")
+  await page.getByLabel("macOS · Apple 芯片 文件大小").fill("46 MB")
+  await page.getByRole("button", { name: "定价与支付" }).click()
+  await page.getByLabel("Pro 价格").fill("¥52")
+  await page.getByLabel("隐藏原价").check()
+  await page.getByLabel("早鸟标记").selectOption("false")
+  await page.getByLabel("中包 推荐").selectOption("false")
+  await page.getByLabel("中包 支付链接").fill("/pay/medium")
+  await publish()
+  expect(await (await request.get("/api/v1/pricing")).json()).toEqual({
+    data: {
+      pro: { price: "¥52", originalPrice: null, earlyBirdActive: false },
+      packs: { medium: { featured: false, checkoutUrl: "/pay/medium" } },
+    },
+  })
+  expect(
+    await (await request.get("/api/v1/releases/latest")).json()
+  ).toMatchObject({
+    data: {
+      version: "1.2.3",
+      releaseNotesUrl: "/changelog",
+      artifacts: {
+        "macos-arm64": {
+          url: "https://cdn.example.test/arm.dmg",
+          size: "46 MB",
+        },
+      },
+    },
+  })
+  await page.reload()
+  await expect(version).toHaveValue("1.2.3")
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth
+    )
+  ).toBe(true)
+  await page.getByLabel("macOS · Apple 芯片 下载链接").fill("")
+  await page.getByRole("button", { name: "定价与支付" }).click()
+  await expect(page.getByLabel("隐藏原价")).toBeChecked()
+  await page.getByLabel("Pro 价格").fill("")
+  await page.getByLabel("隐藏原价").uncheck()
+  await page.getByLabel("早鸟标记").selectOption("")
+  await page.getByLabel("中包 推荐").selectOption("")
+  await page.getByLabel("中包 支付链接").fill("")
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth
+    )
+  ).toBe(true)
+  await publish()
+  expect(await (await request.get("/api/v1/pricing")).json()).toEqual({
+    data: {},
+  })
+  const cleared = await (await request.get("/api/v1/releases/latest")).json()
+  expect(cleared.data.artifacts).toEqual({})
+})
+
 test("真实登录、分页、筛选、详情与多次重登无需设备凭据", async ({ page }) => {
   await login(page)
   await expect(
@@ -128,6 +207,7 @@ test("用户停用恢复、管理员任免及停用仍撤销基础会话", async
 
 test("普通管理员限制、窄屏深色与普通账号拒绝", async ({ page }) => {
   await login(page, "manager")
+  await expect(page.getByRole("link", { name: "官网配置" })).toHaveCount(0)
   await expect(
     page.getByRole("heading", { name: "用户管理", exact: true })
   ).toBeVisible()

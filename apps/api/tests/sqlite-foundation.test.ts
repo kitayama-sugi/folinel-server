@@ -53,6 +53,7 @@ describe('SQLite 基础层（逐测试隔离文件）', () => {
       'membership_point_grant',
       'redemption_code',
       'session',
+      'site_settings',
       'sync_notification_state',
       'user',
       'verification',

@@ -68,6 +68,7 @@ export function migrationState(
   if (recorded.length >= 7) tables.push('device_code');
   if (recorded.length >= 10)
     tables.push('ai_subscription', 'ai_period', 'ai_request', 'ai_ledger');
+  if (recorded.length >= 13) tables.push('site_settings');
   return { tables, pending: recorded.length < expected.length };
 }
 

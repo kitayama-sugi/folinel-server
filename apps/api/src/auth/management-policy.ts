@@ -75,6 +75,7 @@ export async function requireAdminSession(
   permissions: {
     user?: Array<'list' | 'get' | 'ban'>;
     auditEvent?: Array<'list'>;
+    siteSettings?: Array<'read' | 'publish'>;
     session?: Array<'list' | 'revoke'>;
     membership?: Array<'get'>;
     redemptionCode?: Array<'create' | 'list' | 'get' | 'disable'>;

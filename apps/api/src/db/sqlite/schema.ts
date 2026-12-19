@@ -37,6 +37,29 @@ export const blockedEmailDomain = sqliteTable('blocked_email_domain', {
   domain: text('domain').notNull().primaryKey(),
 });
 
+// 官网只保留当前发布的两份配置，修订号用于防止并发编辑互相覆盖。
+export const siteSettings = sqliteTable(
+  'site_settings',
+  {
+    id: integer('id').primaryKey(),
+    revision: integer('revision').notNull(),
+    releases: text('releases', { mode: 'json' }).notNull(),
+    pricing: text('pricing', { mode: 'json' }).notNull(),
+  },
+  (table) => [
+    check('site_settings_singleton', sql`${table.id} = 1`),
+    check(
+      'site_settings_revision',
+      sql`typeof(${table.revision}) = 'integer' and ${table.revision} > 0`,
+    ),
+    check(
+      'site_settings_releases',
+      sql`json_type(${table.releases}) = 'object'`,
+    ),
+    check('site_settings_pricing', sql`json_type(${table.pricing}) = 'object'`),
+  ],
+);
+
 // 由 auth@1.7.18 官方 CLI 生成 SQLite 基线，再补项目角色和数据库值域约束。
 export const user = sqliteTable(
   'user',

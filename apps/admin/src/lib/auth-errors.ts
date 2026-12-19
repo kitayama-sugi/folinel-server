@@ -5,6 +5,8 @@ const messages: Record<string, string> = {
   USER_ALREADY_BANNED: "账号已停用，请刷新查看当前状态。",
   USER_NOT_BANNED: "账号已恢复，请刷新查看当前状态。",
   INVALID_REQUEST: "请检查填写的内容及日期范围。",
+  SITE_SETTINGS_CONFLICT:
+    "其他管理员已发布新配置。请先复制要保留的修改，再刷新页面核对。",
   INVALID_EMAIL_DOMAIN: "请输入域名，不要包含网址、邮箱或通配符。",
   EMAIL_DOMAIN_ALREADY_BLOCKED: "该域名已在限制列表中。",
   EMAIL_DOMAIN_NOT_FOUND: "该域名规则已不存在，请刷新列表。",

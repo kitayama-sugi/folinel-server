@@ -11,6 +11,7 @@ import {
   diagnosticsRoutes,
 } from './routes/diagnostics';
 import { qrLoginRoutes } from './routes/qr-login';
+import { siteSettingsRoutes } from './routes/site-settings';
 import { systemRoutes } from './routes/system';
 
 type AuthHandler = typeof import('./auth/config').auth.handler;
@@ -33,6 +34,7 @@ export function createApp(authHandler?: AuthHandler, options: AppOptions = {}) {
     .use(adminRoutes)
     .use(adminDiagnosticsRoutes)
     .use(diagnosticsRoutes)
+    .use(siteSettingsRoutes())
     .use(systemRoutes)
     .use(createOpenApiPlugin({ enabled: docsEnabled }));
 
