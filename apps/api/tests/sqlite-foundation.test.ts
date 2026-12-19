@@ -56,6 +56,10 @@ describe('SQLite 基础层（逐测试隔离文件）', () => {
       'site_settings',
       'sync_notification_state',
       'user',
+      'vector_document',
+      'vector_provider',
+      'vector_request',
+      'vector_settings',
       'verification',
     ]);
     expect(await db.select().from(user)).toEqual([]);

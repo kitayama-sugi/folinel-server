@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { relations, sql } from 'drizzle-orm';
 import {
   type AnySQLiteColumn,
+  blob,
   check,
   customType,
   foreignKey,
@@ -57,6 +58,78 @@ export const siteSettings = sqliteTable(
       sql`json_type(${table.releases}) = 'object'`,
     ),
     check('site_settings_pricing', sql`json_type(${table.pricing}) = 'object'`),
+  ],
+);
+
+export const vectorProvider = sqliteTable(
+  'vector_provider',
+  {
+    id: text('id').primaryKey().notNull().$defaultFn(randomUUID),
+    name: text('name').notNull(),
+    baseUrl: text('base_url').notNull(),
+    model: text('model').notNull().default('Qwen3-Embedding-8B'),
+    encryptedApiKey: text('encrypted_api_key').notNull(),
+    priority: integer('priority').notNull(),
+    timeoutMs: integer('timeout_ms').notNull().default(8000),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+    cooldownUntil: integer('cooldown_until', { mode: 'timestamp_ms' }),
+    createdAt: integer('created_at', { mode: 'timestamp_ms' })
+      .notNull()
+      .default(nowMilliseconds),
+    updatedAt: integer('updated_at', { mode: 'timestamp_ms' })
+      .notNull()
+      .default(nowMilliseconds),
+  },
+  (t) => [
+    unique().on(t.priority),
+    check('vector_provider_url', sql`${t.baseUrl} glob 'https://*'`),
+    check(
+      'vector_provider_priority',
+      sql`${t.priority} >= 1 and ${t.priority} <= 1000`,
+    ),
+    check(
+      'vector_provider_timeout',
+      sql`${t.timeoutMs} between 1000 and 30000`,
+    ),
+  ],
+);
+
+export const vectorSettings = sqliteTable(
+  'vector_settings',
+  {
+    id: integer('id').primaryKey(),
+    revision: integer('revision').notNull(),
+    inputRate: integer('input_rate').notNull(),
+  },
+  (t) => [
+    check('vector_settings_singleton', sql`${t.id} = 1`),
+    check('vector_settings_rate', sql`${t.inputRate} between 1 and 1000000`),
+  ],
+);
+
+export const vectorDocument = sqliteTable(
+  'vector_document',
+  {
+    id: text('id').primaryKey().notNull().$defaultFn(randomUUID),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    documentId: text('document_id').notNull(),
+    chunkId: text('chunk_id').notNull(),
+    embedding: blob('embedding', { mode: 'buffer' }).notNull(),
+    createdAt: integer('created_at', { mode: 'timestamp_ms' })
+      .notNull()
+      .default(nowMilliseconds),
+    updatedAt: integer('updated_at', { mode: 'timestamp_ms' })
+      .notNull()
+      .default(nowMilliseconds),
+  },
+  (t) => [
+    unique().on(t.userId, t.documentId, t.chunkId),
+    check(
+      'vector_document_embedding',
+      sql`typeof(${t.embedding}) = 'blob' and length(${t.embedding}) = 4096`,
+    ),
   ],
 );
 
@@ -549,5 +622,43 @@ export const aiLedger = sqliteTable(
       sql`typeof(${t.reservedDelta}) = 'integer' and typeof(${t.spentDelta}) = 'integer' and ((${t.phase} = 'reserve' and ${t.reservedDelta} > 0 and ${t.spentDelta} = 0) or (${t.phase} = 'finish' and ${t.reservedDelta} < 0 and ${t.spentDelta} between 0 and -${t.reservedDelta}))`,
     ),
     check('ai_ledger_time', validMilliseconds(t.createdAt)),
+  ],
+);
+
+// 向量生成只按输入扣点，独立请求流水复用 AI 月度余额。
+export const vectorRequest = sqliteTable(
+  'vector_request',
+  {
+    userId: text('user_id').notNull(),
+    requestId: text('request_id').notNull(),
+    periodId: text('period_id').notNull(),
+    digest: text('digest').notNull(),
+    operation: text('operation', {
+      enum: ['generate', 'index', 'search'],
+    }).notNull(),
+    state: text('state', {
+      enum: ['reserved', 'settled', 'released'],
+    }).notNull(),
+    inputCharacters: integer('input_characters').notNull(),
+    inputRate: integer('input_rate').notNull(),
+    createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
+    finishedAt: integer('finished_at', { mode: 'timestamp_ms' }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.requestId] }),
+    foreignKey({
+      columns: [t.userId, t.periodId],
+      foreignColumns: [aiPeriod.userId, aiPeriod.id],
+    }),
+    index('vector_request_state_time').on(t.state, t.createdAt),
+    check('vector_request_digest', validHash(t.digest)),
+    check(
+      'vector_request_units',
+      sql`${t.inputCharacters} between 1 and 1000000 and ${t.inputRate} between 1 and 1000000`,
+    ),
+    check(
+      'vector_request_state',
+      sql`(${t.state} = 'reserved' and ${t.finishedAt} is null) or (${t.state} in ('settled','released') and ${t.finishedAt} is not null)`,
+    ),
   ],
 );

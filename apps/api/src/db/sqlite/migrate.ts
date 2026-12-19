@@ -69,6 +69,13 @@ export function migrationState(
   if (recorded.length >= 10)
     tables.push('ai_subscription', 'ai_period', 'ai_request', 'ai_ledger');
   if (recorded.length >= 13) tables.push('site_settings');
+  if (recorded.length >= 14)
+    tables.push(
+      'vector_provider',
+      'vector_document',
+      'vector_settings',
+      'vector_request',
+    );
   return { tables, pending: recorded.length < expected.length };
 }
 

@@ -92,6 +92,13 @@
       "when": 1797571916907,
       "tag": "0012_site_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1797667880481,
+      "tag": "0013_vectors",
+      "breakpoints": true
     }
   ]
 }

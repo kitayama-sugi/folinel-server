@@ -34,6 +34,45 @@ async function logout(page: Page) {
   ).toBeVisible()
 }
 
+test("向量服务：新增、排序、保存、刷新不回显密钥，允许清空站点", async ({
+  page,
+}) => {
+  await login(page)
+  await page.getByRole("link", { name: "向量服务" }).click()
+  const save = async () => {
+    await page.getByRole("button", { name: "保存配置" }).click()
+    await page.getByRole("button", { name: "确认保存" }).click()
+    await expect(page.getByText("向量配置已保存")).toBeVisible()
+  }
+  await page.getByLabel("每 1,000 个非空白字符扣除的点数").fill("2")
+  for (const name of ["primary", "backup"]) {
+    await page.getByRole("button", { name: "添加站点" }).click()
+    await page.getByLabel("站点名称").last().fill(name)
+    await page
+      .getByLabel("接口地址")
+      .last()
+      .fill(`https://${name}.example.test/v1`)
+    await page.getByLabel("API Key").last().fill(crypto.randomUUID())
+  }
+  await page.getByRole("button", { name: "上移站点 2" }).click()
+  await save()
+  await page.reload()
+  await expect(page.getByLabel("站点名称").first()).toHaveValue("backup")
+  await expect(page.getByLabel("API Key").first()).toHaveValue("")
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth
+    )
+  ).toBe(true)
+  await page.getByLabel("启用", { exact: true }).first().uncheck()
+  await save()
+  await page.getByRole("button", { name: "删除站点 2" }).click()
+  await page.getByRole("button", { name: "删除站点 1" }).click()
+  await save()
+  await expect(page.getByText("尚未配置站点。", { exact: false })).toBeVisible()
+})
+
 test("官网配置：发布下载、价格与跳转链接，刷新后保留，清空恢复默认", async ({
   page,
   request,

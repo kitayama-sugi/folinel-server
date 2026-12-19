@@ -6,13 +6,10 @@ import { adminRoutes } from './routes/admin';
 import { aiPointsRoutes } from './routes/ai-points';
 import { passwordResetRoutes } from './routes/auth-password-reset';
 import { registrationRoutes } from './routes/auth-registration';
-import {
-  adminDiagnosticsRoutes,
-  diagnosticsRoutes,
-} from './routes/diagnostics';
 import { qrLoginRoutes } from './routes/qr-login';
 import { siteSettingsRoutes } from './routes/site-settings';
 import { systemRoutes } from './routes/system';
+import { vectorRoutes } from './routes/vectors';
 
 type AuthHandler = typeof import('./auth/config').auth.handler;
 
@@ -32,9 +29,8 @@ export function createApp(authHandler?: AuthHandler, options: AppOptions = {}) {
     .use(accountRoutes)
     .use(aiPointsRoutes)
     .use(adminRoutes)
-    .use(adminDiagnosticsRoutes)
-    .use(diagnosticsRoutes)
     .use(siteSettingsRoutes())
+    .use(vectorRoutes)
     .use(systemRoutes)
     .use(createOpenApiPlugin({ enabled: docsEnabled }));
 

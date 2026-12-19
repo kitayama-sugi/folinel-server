@@ -36,6 +36,30 @@ describe('API 存活检查与错误边界', () => {
   });
 
   it.each([
+    ['GET', '/api/admin/v1/diagnostics/settings'],
+    ['PUT', '/api/admin/v1/diagnostics/settings'],
+    ['GET', '/api/v1/diagnostics/config'],
+    ['GET', '/api/v1/diagnostics/page'],
+    ['GET', '/api/v1/diagnostics/status'],
+    ['GET', '/api/v1/diagnostics/allow'],
+    ['GET', '/api/v1/diagnostics/ping'],
+    ['GET', '/api/v1/diagnostics/api'],
+    ['GET', '/api/v1/diagnostics/sync'],
+    ['GET', '/api/v1/diagnostics/download/64'],
+    ['POST', '/api/v1/diagnostics/upload'],
+    ['GET', '/api/v1/diagnostics/events'],
+    ['POST', '/api/v1/diagnostics/notify'],
+  ])('不提供网络诊断入口：%s %s', async (method, path) => {
+    const response = await createApp().handle(
+      new Request(`http://localhost${path}`, { method }),
+    );
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({
+      error: { code: 'NOT_FOUND' },
+    });
+  });
+
+  it.each([
     ['GET', '/api/v1/account/backups'],
     [
       'PUT',

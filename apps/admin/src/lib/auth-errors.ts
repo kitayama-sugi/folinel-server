@@ -5,6 +5,11 @@ const messages: Record<string, string> = {
   USER_ALREADY_BANNED: "账号已停用，请刷新查看当前状态。",
   USER_NOT_BANNED: "账号已恢复，请刷新查看当前状态。",
   INVALID_REQUEST: "请检查填写的内容及日期范围。",
+  VECTOR_CONFIG_CONFLICT:
+    "其他管理员已更新向量服务，请撤销修改并刷新后重新编辑。",
+  VECTOR_KEY_REQUIRED: "新增站点或修改地址时需要重新填写 API Key。",
+  VECTOR_UNAVAILABLE: "站点测试失败，请检查地址、密钥、模型和超时设置。",
+  VECTOR_NOT_CONFIGURED: "服务端未完成向量服务配置。",
   SITE_SETTINGS_CONFLICT:
     "其他管理员已发布新配置。请先复制要保留的修改，再刷新页面核对。",
   INVALID_EMAIL_DOMAIN: "请输入域名，不要包含网址、邮箱或通配符。",

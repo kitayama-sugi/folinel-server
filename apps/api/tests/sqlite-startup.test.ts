@@ -49,6 +49,10 @@ describe('SQLite 启动版本检查只读且不自动迁移', () => {
     'drop table sync_notification_state',
     'drop table device_code',
     'drop table site_settings',
+    'drop table vector_provider',
+    'drop table vector_request',
+    'drop table vector_document',
+    'drop table vector_settings',
   ])('不完整结构明确拒绝：%s', async (statement) => {
     await store.transaction(async (tx) => {
       await tx.run(sql.raw(statement));

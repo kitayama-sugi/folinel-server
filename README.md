@@ -1,6 +1,6 @@
 # Folinel Server
 
-Folinel 提供账号登录、会员兑换与阅读内容的跨端同步。Bun / Elysia API 和 React 管理后台共用一个发布版本；内容使用 **crdt_lf 5.5.0**，由独立 Dart 服务持久化并同步。Caddy 提供 HTTPS、HTTP 推拉与 SSE 代理。
+Folinel 提供账号登录、会员兑换、阅读内容跨端同步和 Pro+ 向量检索。Bun / Elysia API 和 React 管理后台共用一个发布版本；内容使用 **crdt_lf 5.5.0**，由独立 Dart 服务持久化并同步。Caddy 提供 HTTPS、HTTP 推拉与 SSE 代理。
 
 不再使用 Turso、设备绑定、登录台数限制或设备／会话管理界面。保留基础登录、退出、扫码授权和账号安全撤销。客户端 ZIP 导入／导出及自动备份已经移除；旧内容不迁入 CRDT。
 
@@ -98,6 +98,28 @@ curl -fsSI https://admin.whispera.ink/
 
 两个服务每分钟向 journald 输出一条聚合 JSON，不开放指标接口。用 `journalctl -u folinel -u folinel-crdt --since '10 min ago' -g '_metrics' -o cat` 查看。`rssBytes`、等待数、活动请求或连接和空闲缓存为瞬时值；请求数、累计耗时、排队时间、容量拒绝数和拉取页数／未压缩 JSON 字节数从进程启动起累计。两次采样的 `waitUs` 差值除以 `started` 差值得到平均排队微秒数，`syncElapsedUs` 与 `syncRequests` 同理。混合快照与增量的旧格式拉取计为快照页，空拉取不计下载页数。
 
+官网与管理后台的 HTTPS 来源在认证配置中显式受信。`BETTER_AUTH_TRUSTED_ORIGINS` 支持逗号分隔的额外明确来源。仍保留 Better Auth 的 Origin／CSRF 校验，不为接入官网关闭安全检查。修改此配置后需正常更新并重启 API，无需迁移数据库。
+
+官网从 `/srv/folinel/site` 独立发布。升级时同步更新 API、管理后台和 `deploy/Caddyfile`，确认静态目录不再包含旧版 `/status` 页面，以免 Caddy 直接提供过期文件。
+
+## Pro+ 向量服务
+
+1. 按上面的 `existing` 流程停服、升级并同步发布 API 和后台。迁移 `0013_vectors` 在账号 SQLite 新增站点、价格、向量索引和请求流水四张表。服务不会自动迁移，也不会读取 CRDT 内容或自动建索引。
+2. 配置已有的月度点数环境变量 `AI_MONTHLY_POINTS`、`AI_INPUT_POINTS_PER_1000_CHARS`、`AI_OUTPUT_POINTS_PER_1000_CHARS`（均为正整数），重启 API。向量服务共用 Pro+ 当月余额，实际单价在后台单独设置。保管好 `BETTER_AUTH_SECRET`，站点密钥使用由它派生的密钥加密保存，更换后需重新录入所有站点密钥。
+3. 超级管理员在「向量服务」填写每千个非空白字符的点数（正整数），添加最多 10 个兼容 OpenAI Embeddings 的站点。填入 HTTPS 公网域名与 API 前缀，如 `https://api.example.com/v1`，服务端自动追加 `/embeddings`。各站点使用同一个 Qwen3-Embedding-8B 模型，可填写 `Qwen/Qwen3-Embedding-8B` 等带命名空间的标识。密钥只写，原地址留空密钥即可保留，修改地址须重填。保存前核对顺序、启停和单站超时（1–30 秒，默认 8 秒）。未配置、无启用站点时不提供付费调用。
+4. 保存后可单独测试每个站点。测试发送固定文本，不扣会员点数，可能产生上游费用。故障时按优先级切换，站点暂停 60 秒后可再次尝试，总调用时限 45 秒。上游拒绝输入（400、413、422）会尝试下一站，不暂停该站。一次请求可能把同一段文本发给多个站点并分别产生上游费用。只启用可信站点，客户端提交前应告知用户文本用途及接收方。
+
+客户端使用本人 Bearer。付费请求须带全新的 UUID `requestId`；同一账号重复使用已有编号返回 409，不重复扣点或回放结果。每个账号每分钟最多 60 次付费调用。每条文本最多 8192 个 UTF-16 代码单元，每批最多 32 条，合计最多 32768 个代码单元。按用户输入的非空白 Unicode 码点计价，查询指令不计费。成功返回的 `chargedUnits` 每 1000 单位为 1 点。失败归还原周期预留；异常中断后每分钟回收超过 2 分钟的未结算预留。余额不足返回 402，未开通 Pro+ 返回 403，站点不可用返回 503。
+
+| 接口 | 用途 |
+| --- | --- |
+| `POST /api/v1/account/vectors` | `{ requestId, purpose: "document" 或 "query", input: 字符串或字符串数组 }`，按输入顺序返回 `vectors`。 |
+| `PUT /api/v1/account/vectors/documents/{documentId}` | `{ requestId, chunks: [{ chunkId, text }] }`，成功后整篇替换，片段 ID 不可重复。 |
+| `POST /api/v1/account/vectors/search` | `{ requestId, query, limit? }`，按余弦相似度降序返回本人 `matches`（文档 ID、片段 ID、得分），默认 10 条，最多 50 条。 |
+| `DELETE /api/v1/account/vectors/documents/{documentId}` | 免费删除本人文档的全部向量，会员过期后仍可清理。更新进行中返回 409，稍后再试。 |
+
+上游返回 4096 维时取前 1024 维，也接受 1024 维结果，统一做 L2 归一化。站点测试只能校验返回格式和向量有效性，需自行确认上游实际部署的是相同模型。检索使用 libSQL 对本人片段做精确扫描，耗时随片段数增长。索引保存标识和向量，计费流水保存请求摘要、用量与价格，不保存片段或查询原文。标识使用不含正文的稳定 ID。客户端负责在内容更新、删除时主动维护索引；单独生成向量不会自动入库。
+
 ## 官网下载与定价
 
 超级管理员在后台「官网配置」编辑「客户端下载」和「定价与支付」，确认后两页一起发布。首次更新包含账号库迁移 `0012_site_settings`，仅新增配置表。使用上面的 `existing` 流程，或在开发环境停服后对目标账号库显式执行 `bun run --cwd apps/api db:migrate`。同步发布相邻 `lateron-website` 的 `dist/client/`。现有 Caddy 已代理同源 `/api/*`。此后调整价格和链接无需重建官网。
@@ -106,14 +128,3 @@ curl -fsSI https://admin.whispera.ink/
 - 版本号与更新时间由管理员填写，发布时间只作记录，不安排定时上线。清空平台链接并发布会移除对应文件信息。仅填写可公开的 HTTPS 地址或以单个 `/` 开头的站内路径，不要填写私密凭据或个人支付会话。安装包由链接目标托管。
 - 关闭早鸟标记不会自动调价；原价留空沿用页面默认值，勾选「隐藏原价」才会隐藏。Pro 和三个 AI 点数包仅提供固定购买链接，未接入下单、收款回调或权益发放。
 - 后台通过 `GET /api/admin/v1/site-settings` 获取 `{ data: { revision, releases, pricing } }`，将编辑后的 `data` 作为 `PUT` 正文整体提交。修订号过期返回 409；成功发布与 `site_settings.updated` 审计同事务提交。仅保存当前配置，单实例 API 提交后更新进程缓存。
-
-## 官网服务状态与网络诊断
-
-官网仍从 `/srv/folinel/site` 独立发布。将相邻官网项目 `dist/client/` 的内容放入该目录，更新 API、管理后台和 `deploy/Caddyfile`。无需迁移数据库或修改 Flutter。Caddy 对 `/status`、`/status/` 和子路径检查页面开关。关闭时直接访问返回 404。仅在管理后台「网络诊断」向超级管理员开放配置。单进程内存保存开关，API 重启后恢复为展示基础状态、关闭全部主动测试。
-
-- 页面提供 `/api/v1/diagnostics/config` 和 `status`。后者检查当前 Bun 进程及回环地址 `127.0.0.1:8790/health`，不查询业务数据，Dart 结果复用 10 秒。页面本身依赖主站与 API，不提供独立的全站故障监控。
-- 公开测试窗口为 30、60、120 或 240 分钟。路径统一以 `/api/v1/diagnostics/` 开头。`ping` 由 Caddy 应答，`api` 由 Bun 应答，`sync` 由 Caddy 转到 Dart `/health`。其中 `ping` 和 `sync` 先由 API 复核开关及限流，均包含该步骤耗时。部署内网健康检查路径保持不变。
-- `download/{1,16,64,512}` 返回指定 KiB 数的随机二进制，`POST upload` 仅接受 64 KiB 固定测试字符组成的 payload。Caddy 限制诊断请求体为 70 KB，并重写用于限流的来访地址头。API 只在回环监听。默认每个来源每分钟 120 次主动检测，下载全局每秒 8 MiB。如果前置 CDN，共享出口可能触发限流。
-- `events` 为独立的 Bun 诊断 SSE，每 25 秒发送心跳，最多 24 条并发、单来源 2 条、单连接 2 小时。`POST notify` 仅向持有对应随机连接标识的诊断流发送序号。关闭测试窗口、关闭 SSE 或关闭页面时释放已有诊断流。正式 CRDT 连接和内容不参与测试。
-
-官网与管理后台的 HTTPS 来源在认证配置中显式受信；`BETTER_AUTH_TRUSTED_ORIGINS` 支持逗号分隔的额外明确来源。仍保留 Better Auth 的 Origin／CSRF 校验，不为接入官网关闭安全检查。修改此配置后需正常更新并重启 API，无需迁移数据库。

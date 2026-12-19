@@ -313,34 +313,3 @@ td:last-child { text-align: right; }
 }
 /* 给表格内的屏幕阅读器标签提供定位容器，避免绝对定位元素撑宽窄屏。 */
 .table-scroll { position: relative; }
-
-.diag-admin-page { max-width: 980px; }
-.diag-admin-page .page-heading { display:flex; justify-content:space-between; align-items:center; margin-bottom:28px; }
-.diag-admin-page .page-heading h1 { margin:7px 0; font-size:25px; }
-.diag-admin-page .page-heading p,.diag-admin-cardhead p { margin:0; color:var(--muted-foreground); font-size:13px; }
-.page-eyebrow { font-size:10px; letter-spacing:1.2px; color:var(--muted-foreground); }
-.diag-admin-status { display:flex; align-items:center; gap:8px; padding:8px 12px; border:1px solid var(--border); border-radius:999px; font-size:12px; }
-.diag-admin-status i { width:7px; height:7px; border-radius:50%; background:#b58a4a; }
-.diag-admin-status.is-on i { background:#62865e; }
-.diag-admin-card { border:1px solid var(--border); border-radius:12px; background:var(--card); padding:22px; margin-bottom:18px; }
-.diag-admin-cardhead { display:flex; gap:13px; align-items:center; }
-.diag-admin-icon { display:grid; place-items:center; width:40px; height:40px; color:#586e8c; background:#e9edf3; border-radius:10px; }
-.diag-admin-icon.timer { color:#8a7754; background:#f1ede4; }
-.diag-admin-cardhead h2 { font-size:15px; margin:0 0 5px; }
-.diag-admin-rule { height:1px; background:var(--border); margin:21px 0; }
-.diag-admin-toggle { display:flex; align-items:center; justify-content:space-between; gap:15px; }
-.diag-admin-toggle b,.diag-admin-toggle small { display:block; }
-.diag-admin-toggle b { font-size:13px; }
-.diag-admin-toggle small { margin-top:5px; font-size:11px; color:var(--muted-foreground); }
-.diag-admin-metrics { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin:18px 0; }
-.diag-admin-metric { display:grid; grid-template-columns:28px 1fr; align-items:center; gap:4px 10px; border:1px solid var(--border); border-radius:10px; background:var(--card); padding:16px; }
-.diag-admin-metric>span { grid-row:1/3; color:var(--muted-foreground); }
-.diag-admin-metric small { font-size:11px; color:var(--muted-foreground); }
-.diag-admin-metric b { font-size:13px; }
-.diag-duration { display:flex; align-items:center; gap:13px; flex-wrap:wrap; font-size:12px; }
-.diag-duration select { padding:8px 10px; border:1px solid var(--border); border-radius:7px; background:var(--background); }
-.diag-duration span { color:var(--muted-foreground); font-size:11px; }
-.diag-admin-note { display:flex; gap:10px; padding:15px; background:#f5f1e8; color:#655c48; border-radius:9px; font-size:11px; line-height:1.8; }
-.diag-admin-note svg { flex:none; margin-top:2px; }
-.diag-admin-note p { margin:0; }
-@media(max-width:600px){.diag-admin-metrics{grid-template-columns:1fr}.diag-admin-toggle{align-items:flex-start;flex-direction:column}.diag-admin-page .page-heading{align-items:flex-start;gap:10px;flex-direction:column}}

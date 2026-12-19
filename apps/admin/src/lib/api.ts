@@ -10,11 +10,17 @@ export class ApiError extends Error {
 }
 export async function api<T>(
   path: string,
-  options: { method?: string; body?: unknown; signal?: AbortSignal } = {}
+  options: {
+    method?: string
+    body?: unknown
+    signal?: AbortSignal
+    timeoutMs?: number
+  } = {}
 ): Promise<T> {
   const token = getToken()
   let response: Response
   try {
+    const timeout = AbortSignal.timeout(options.timeoutMs ?? 15_000)
     response = await fetch(`/api/admin/v1${path}`, {
       method: options.method ?? "GET",
       credentials: "omit",
@@ -29,8 +35,8 @@ export async function api<T>(
         ? {}
         : { body: JSON.stringify(options.body) }),
       signal: options.signal
-        ? AbortSignal.any([options.signal, AbortSignal.timeout(15_000)])
-        : AbortSignal.timeout(15_000),
+        ? AbortSignal.any([options.signal, timeout])
+        : timeout,
     })
   } catch {
     throw new ApiError(

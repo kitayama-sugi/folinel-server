@@ -3,6 +3,7 @@ import { createAccessControl } from 'better-auth/plugins/access';
 export const adminAccessControl = createAccessControl({
   management: ['access'],
   siteSettings: ['read', 'publish'],
+  vectorProvider: ['read', 'publish'],
   auditEvent: ['list'],
   user: ['list', 'get', 'ban', 'set-role'],
   blockedEmailDomain: ['list', 'create', 'delete'],
@@ -20,6 +21,7 @@ export const adminRoles = {
   super_admin: adminAccessControl.newRole({
     management: ['access'],
     siteSettings: ['read', 'publish'],
+    vectorProvider: ['read', 'publish'],
     auditEvent: ['list'],
     user: ['list', 'get', 'ban', 'set-role'],
     blockedEmailDomain: ['list', 'create', 'delete'],

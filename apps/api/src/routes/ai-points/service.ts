@@ -24,7 +24,7 @@ import {
 
 type Options = { database?: Database; now?: Date };
 // 本人鉴权、额度写入和结束复核共用同一事务。
-async function withAiOwner<T>(
+export async function withAiOwner<T>(
   authorization: string,
   options: Options,
   work: (
@@ -39,7 +39,7 @@ async function withAiOwner<T>(
     return result;
   });
 }
-async function readEntitlement(
+export async function readEntitlement(
   tx: SqliteTransaction,
   userId: string,
   now: Date,
@@ -53,7 +53,7 @@ async function readEntitlement(
     membershipExpiresAt: member?.expiresAt?.toISOString() ?? null,
   };
 }
-async function ensurePeriod(
+export async function ensurePeriod(
   tx: SqliteTransaction,
   userId: string,
   now: Date,
