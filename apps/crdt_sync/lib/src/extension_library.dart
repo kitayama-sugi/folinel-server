@@ -1,0 +1,228 @@
+import 'dart:convert';
+
+import 'package:folinel_crdt/folinel_crdt.dart';
+
+typedef Row = Map<String, dynamic>;
+
+String _text(Object? value, {bool empty = false}) {
+  if (value is! String || (!empty && value.isEmpty)) {
+    throw const FormatException('字段无效');
+  }
+  return value;
+}
+
+// 浏览器只读写阅读业务字段。二进制日志、快照与归并都由原账号的 CRDT 文档处理。
+class ExtensionLibrary {
+  ExtensionLibrary(LibraryState state) : view = libraryView(state);
+  final LibraryView view;
+  late final rows = visibleRows(view.rows);
+  final events = <LibraryEvent>[];
+
+  Iterable<Row> table(String name) => rows.entries
+      .where((e) => e.key.startsWith('["$name",'))
+      .map((e) => e.value);
+
+  List<Row> articles() {
+    final entries = <String, Row>{};
+    for (final entry in table('library_entries')) {
+      final id = entry['id'] as String;
+      final content = rows[rowKey('content_bodies', [id])];
+      if (content == null) continue;
+      entries[id] = {
+        'entry': entry,
+        'content': content,
+        'note': rows[rowKey('article_notes', [id])],
+        'marks': <Row>[],
+      };
+    }
+    final latest = <String, Row>{};
+    for (final text in table('thought_texts')) {
+      final id = text['annotation_id'] as String;
+      final old = latest[id];
+      if (old == null ||
+          text['edited_micros'] > old['edited_micros'] ||
+          (text['edited_micros'] == old['edited_micros'] &&
+              (text['writer'] as String).compareTo(old['writer']) > 0)) {
+        latest[id] = text;
+      }
+    }
+    for (final mark in table('annotations')) {
+      final thought = latest[mark['id']]?['body'] ?? mark['note'] ?? '';
+      if (mark['has_highlight'] == 0 && thought == '') continue;
+      entries[mark['entry_id']]?['marks'].add({...mark, 'note': thought});
+    }
+    return entries.values.toList();
+  }
+
+  void apply(Row op) {
+    final rawId = _text(op['entry']);
+    final id = view.aliases[rawId] ?? rawId;
+    final time = op['time'];
+    if (time is! int || time <= 0 || time > 9007199254740991) {
+      throw const FormatException('保存时间无效');
+    }
+    final seconds = time ~/ 1000000;
+    final entryKey = rowKey('library_entries', [id]);
+    final entry = rows[entryKey];
+    void put(
+      String name,
+      List<Object?> keys,
+      Row? fields, {
+      bool create = false,
+    }) {
+      final key = rowKey(name, keys);
+      final old = view.rows[key] as Map?;
+      // 重发已提交的离线操作时不更新业务时间，也不创建重复的日志。
+      if (old?['_alive']?[2] == false && old?['_alive'][0] >= time) return;
+      if (fields != null) {
+        fields.removeWhere((k, v) => old?[k] != null && old?[k][0] >= time);
+        if (fields.isEmpty && (!create || old?['_alive']?[2] == true)) return;
+      }
+      events.add(rowEvent(name, keys, fields, time, create: create));
+    }
+
+    if (op['type'] == 'delete') {
+      // 重试旧删除时，不得级联删除后来重新收藏的文章下的新记录。
+      if ((view.rows[entryKey]?['_alive']?[0] ?? 0) >= time) return;
+      final removed = <String>{entryKey};
+      // 与 Drift 的级联删除一致，包含阅读位置、归类和已发布问答。
+      bool more;
+      do {
+        more = false;
+        for (final item in rows.entries) {
+          final row = item.value;
+          if (removed.contains(item.key)) continue;
+          if (row['entry_id'] == id ||
+              row['scope_entry_id'] == id ||
+              removed.contains(rowKey('annotations', [row['annotation_id']])) ||
+              removed.contains(
+                rowKey('ai_conversations', [row['conversation_id']]),
+              ) ||
+              removed.contains(rowKey('ai_messages', [row['message_id']]))) {
+            removed.add(item.key);
+            more = true;
+          }
+        }
+      } while (more);
+      for (final key in removed) {
+        final parts = jsonDecode(key) as List;
+        put(parts.first, parts.sublist(1), null);
+      }
+      return;
+    }
+    if (op['type'] == 'save') {
+      final url = _text(op['url']);
+      final uri = Uri.parse(url);
+      if (!{'http', 'https'}.contains(uri.scheme) ||
+          uri.host.isEmpty ||
+          uri.userInfo.isNotEmpty) {
+        throw const FormatException('网址无效');
+      }
+      final metadata = _text(op['resultJson']);
+      final parsed = jsonDecode(metadata);
+      if (parsed is! Map ||
+          parsed['schemaVersion'] != 1 ||
+          parsed['canonicalUrl'] != url) {
+        throw const FormatException('元数据无效');
+      }
+      final key = checkedBodyKey(op['key']);
+      if (!key.startsWith('p1:')) throw const FormatException('只允许私人正文');
+      if (entry != null && op['refresh'] != true) return;
+      if (entry == null && (view.rows[entryKey]?['_alive']?[0] ?? 0) >= time) {
+        return;
+      }
+      put(
+        'library_entries',
+        [id],
+        {
+          if (entry == null) ...{
+            'id': id,
+            'saved_at': seconds,
+            'is_read': 0,
+            'is_archived': 0,
+            'is_starred': 0,
+          },
+          'canonical_url': url,
+          'title': _text(op['title'], empty: true),
+          'author': _text(op['author'], empty: true),
+          'summary': _text(op['summary'], empty: true),
+          'cover_url': op['cover'] == null ? null : _text(op['cover']),
+          'kind': _text(op['kind']),
+          'updated_at': seconds,
+          'body_revision': _text(op['revision']),
+        },
+        create: entry == null,
+      );
+      put(
+        'content_bodies',
+        [id],
+        {'entry_id': id, 'body_key': key, 'result_json': metadata},
+        create: true,
+      );
+      return;
+    }
+    if (entry == null) return; // 另一端已删除。只有显式保存可以重新创建文章。
+    if (op['type'] == 'note') {
+      put(
+        'article_notes',
+        [id],
+        {
+          'entry_id': id,
+          'body': _text(op['text'], empty: true),
+          'edited_micros': time,
+        },
+        create: true,
+      );
+      return;
+    }
+    final anchors = op['anchors'];
+    if (anchors is! List) throw const FormatException('缺少锚点');
+    final quote = _text(op['quote']);
+    final mark = selectionKey(id, quote, anchors);
+    final previous = rows[rowKey('annotations', [mark])];
+    if (op['type'] != 'add' && previous == null) return;
+    if (op['type'] == 'add' || op['type'] == 'color') {
+      final color = _text(op['color']);
+      if (!{'pink', 'purple', 'blue', 'green', 'yellow'}.contains(color)) {
+        throw const FormatException('无效颜色');
+      }
+      put(
+        'annotations',
+        [mark],
+        {
+          if (previous == null) ...{
+            'id': mark,
+            'entry_id': id,
+            'quote': quote,
+            'anchors_json': jsonEncode(anchors),
+            'body_key': rows[rowKey('content_bodies', [id])]?['body_key'],
+            'style': 'background',
+            'note': '',
+            'created_at': seconds,
+          },
+          'color': color,
+          'has_highlight': 1,
+        },
+        create: previous == null,
+      );
+    } else if (op['type'] == 'remove' || op['type'] == 'thought') {
+      if (op['type'] == 'remove') {
+        put('annotations', [mark], {'has_highlight': 0});
+      }
+      final writer = 'extension:${_text(op['writer'])}';
+      put(
+        'thought_texts',
+        [mark, writer],
+        {
+          'annotation_id': mark,
+          'writer': writer,
+          'edited_micros': time,
+          'body': op['type'] == 'remove' ? '' : _text(op['text'], empty: true),
+        },
+        create: true,
+      );
+    } else {
+      throw const FormatException('未知操作');
+    }
+  }
+}

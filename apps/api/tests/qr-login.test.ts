@@ -216,6 +216,22 @@ describe('手机扫码授权与桌面独立会话', () => {
         expect(projected).not.toContain(secret);
       }
       await error(await poll(code), 404, 'QR_LOGIN_INVALID');
+      const get = (path: string) =>
+        app.handle(
+          new Request(`http://localhost${path}`, {
+            headers: { authorization: `Bearer ${body.data.token}` },
+          }),
+        );
+      expect(await (await get('/api/auth/get-session')).json()).toMatchObject({
+        user: { id: actor.id },
+      });
+      const access = await get('/api/v1/account/library/crdt-access');
+      expect(await access.json()).toMatchObject({
+        data: {
+          ownerId: actor.id,
+          libraryId: expect.stringMatching(/^[a-f0-9]{64}$/),
+        },
+      });
       const business = await app.handle(
         new Request('http://localhost/api/v1/account/memberships', {
           headers: { authorization: `Bearer ${body.data.token}` },

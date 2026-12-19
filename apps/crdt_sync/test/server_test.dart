@@ -125,7 +125,7 @@ void main() {
     expect(server.metrics['cacheMisses'], 4);
   });
 
-  test('health, auth, and protocol version checks', () async {
+  test('健康检查与鉴权正常，首版同步协议接受 v1 并拒绝其他或缺失版本', () async {
     final health = await http.get(baseUri.resolve('/health'));
     expect(health.statusCode, HttpStatus.ok);
 
@@ -139,16 +139,34 @@ void main() {
     );
     expect(unauth.statusCode, HttpStatus.unauthorized);
 
-    final badVersion = await http.post(
+    expect(syncProtocolVersion, '1');
+    final accepted = await http.post(
       baseUri.resolve('/api/v1/account/library/crdt/pull'),
       headers: {
         HttpHeaders.authorizationHeader: bearer,
         HttpHeaders.contentTypeHeader: 'application/json',
-        syncProtocolHeader: '999',
+        syncProtocolHeader: '1',
       },
       body: jsonEncode(encodePullRequest(versionVector: VersionVector({}))),
     );
-    expect(badVersion.statusCode, HttpStatus.upgradeRequired);
+    expect(accepted.statusCode, HttpStatus.ok);
+    expect(accepted.headers[syncProtocolHeader], '1');
+
+    for (final version in ['2', '999', null]) {
+      final badVersion = await http.post(
+        baseUri.resolve('/api/v1/account/library/crdt/pull'),
+        headers: {
+          HttpHeaders.authorizationHeader: bearer,
+          HttpHeaders.contentTypeHeader: 'application/json',
+          if (version != null) syncProtocolHeader: version,
+        },
+        body: jsonEncode(encodePullRequest(versionVector: VersionVector({}))),
+      );
+      expect(badVersion.statusCode, HttpStatus.upgradeRequired);
+      expect(jsonDecode(badVersion.body), {
+        'error': 'UNSUPPORTED_SYNC_VERSION',
+      });
+    }
   });
 
   test('正文缺失拒绝提交，上传后重试同一批文章和问答，重启后仍可读取', () async {
@@ -224,6 +242,121 @@ void main() {
     final handler = libraryHandler(replica);
     replica.import(snapshot: payload.snapshot, changes: payload.changes);
     expect(handler.value[rowKey('ai_messages', ['reply'])]['body_key'][2], key);
+  });
+
+  test('扩展与原生副本双向同步笔记、想法和删除，重试不覆盖新编辑', () async {
+    Future<Map<String, dynamic>> post(String path, Map payload) async {
+      final result = await http.post(
+        baseUri.resolve('/api/v1/account/library/crdt/$path'),
+        headers: {
+          HttpHeaders.authorizationHeader: bearer,
+          syncProtocolHeader: syncProtocolVersion,
+        },
+        body: utf8.encode(jsonEncode(payload)),
+      );
+      expect(result.statusCode, 200, reason: path);
+      return jsonDecode(utf8.decode(result.bodyBytes));
+    }
+
+    Future<Map> write(String type, int time, Map values) => post('extension', {
+      'operation': {'type': type, 'time': time, 'entry': 'entry', ...values},
+    });
+    const url = 'https://example.org/article';
+    const text = '标注';
+    final key = articleBodyKey(text, shared: false);
+    await post('body/put', {'key': key, 'markdown': text});
+    final save = {
+      'key': key,
+      'url': url,
+      'title': '示例',
+      'kind': 'article',
+      'summary': text,
+      'author': '',
+      'revision': '1',
+      'resultJson': jsonEncode({'schemaVersion': 1, 'canonicalUrl': url}),
+    };
+    await write('save', 100, save);
+    final anchors = [
+      {'block': 0, 'text': text, 'start': 0, 'end': 2},
+    ];
+    final mark = {
+      'quote': text,
+      'anchors': anchors,
+      'color': 'green',
+      'writer': 'browser',
+    };
+    await write('add', 101, mark);
+    await write('thought', 102, {...mark, 'text': '想法'});
+    await write('note', 103, {'text': '原笔记'});
+    final replica = CRDTDocument(documentId: libraryId);
+    addTearDown(replica.dispose);
+    final handler = libraryHandler(replica);
+    Future<void> pull() async {
+      final page = decodePullResponse(
+        await post(
+          'pull',
+          encodePullRequest(versionVector: replica.getVersionVector()),
+        ),
+      );
+      replica.import(snapshot: page.snapshot, changes: page.changes);
+    }
+
+    await pull();
+    final note = rowKey('article_notes', ['entry']);
+    expect(visibleRow(handler.value, note)?['body'], '原笔记');
+    final id = selectionKey('entry', text, anchors);
+    expect(
+      visibleRow(handler.value, rowKey('annotations', [id]))?['color'],
+      'green',
+    );
+    final before = replica.getVersionVector();
+    handler.dispatchAll([
+      rowEvent(
+        'article_notes',
+        ['entry'],
+        {'body': '手机笔记', 'edited_micros': 200},
+        200,
+      ),
+      rowEvent(
+        'thought_texts',
+        [id, 'phone'],
+        {
+          'annotation_id': id,
+          'writer': 'phone',
+          'edited_micros': 200,
+          'body': '手机想法',
+        },
+        200,
+        create: true,
+      ),
+    ]);
+    await post(
+      'push',
+      encodePushRequest(changes: replica.exportChangesNewerThan(before)),
+    );
+    await server.close();
+    await startServer();
+    expect((await write('note', 103, {'text': '原笔记'}))['changed'], false);
+    final response = await post('extension', {});
+    final article = response['articles'].single;
+    expect(article['note']['body'], '手机笔记');
+    expect(article['marks'].single['note'], '手机想法');
+    expect(
+      await post('extension', {'version': response['version']}),
+      isNot(contains('articles')),
+    );
+    await write('delete', 300, {});
+    await pull();
+    expect(visibleRows(handler.value), isEmpty);
+    expect((await post('extension', {}))['articles'], isEmpty);
+    expect((await write('save', 100, save))['changed'], false);
+    await write('save', 400, save);
+    await write('note', 401, {'text': '重新收藏'});
+    expect((await write('delete', 300, {}))['changed'], false);
+    expect(
+      (await post('extension', {}))['articles'].single['note']['body'],
+      '重新收藏',
+    );
   });
 
   test('push, SSE notification, and pull sync between two documents', () async {

@@ -29,8 +29,9 @@ API 使用 Bun 1.4.4；Dart 服务需要 Dart 3.14.0+。Flutter 项目通过路�
 - Drift 阅读表与 CRDT 日志同事务保存。普通编辑只追加新增日志，远端增量按主键和关联更新投影。快照替换时核对并保留未覆盖的修改。快照属于同步状态，不是导出的备份。AI 仅同步已完成轮次和限长引用摘录；草稿、失败内容、选区锚点和服务凭据不上传。
 - 相同规范链接或相同平台内容标识的文章归并到一个稳定 ID。重抓保留历史身份，划线和想法随文章归并。更新共享定义后应配套发布 Dart 同步服务和 Flutter 客户端，部署前用新发布包检查内容库结构。
 - 服务端每个内容库的增量超过 500 条时，将较早的变更合入快照，优先保留本批新变更。每次压缩最多保留 128 条、合计不超过 4 MiB 的增量数据。已覆盖快照版本的客户端只拉取缺失的增量；其余客户端先补快照，再拉后续变更。快照和增量一起提交，重启后沿用相同的同步进度。
-- 相同文章、起止位置及原引文的划线共用稳定身份。想法按设备保存时间取值，补传／重试不更新时间；设备时钟偏差会影响顺序。开发阶段协议头保持版本 1；客户端和服务端配套发布，不维护上线前的旧开发版本兼容。
-- `GET /api/v1/account/library/crdt-access` 返回本人 `ownerId` 与 `libraryId`。同步入口为 `/api/v1/account/library/crdt/` 下的 `push`、`pull`、`events`、`body/put` 和 `body/get`，Bearer 只放请求头，不放 URL；客户端不能选其它账号的文档。
+- 相同文章、起止位置及原引文的划线共用稳定身份。想法和整篇笔记按设备保存时间取值，补传／重试不更新时间；设备时钟偏差会影响顺序。整篇笔记按文章独立保存在 `article_notes`，清空也保留编辑时间。客户端和服务端配套使用协议 v1。
+- `GET /api/v1/account/library/crdt-access` 返回本人 `ownerId` 与 `libraryId`。同步入口为 `/api/v1/account/library/crdt/` 下的 `push`、`pull`、`events`、`extension`、`body/put` 和 `body/get`，Bearer 只放请求头，不放 URL；客户端不能选其它账号的文档。
+- 扩展的 `POST extension` 传 `{version?}` 读取版本和有变化时的全库文章、标注、笔记；传 `{operation}` 写入 `save/delete/note/add/color/thought/remove`。保存前先上传私有正文。服务端将修改转换为原文档的 CRDT 操作，提交正文授权与变更后通知原生客户端。浏览器不持有二进制日志。
 - 首次 HTTP 拉取确认服务端版本和分页能力后，上传、下载可并行且分别退避。下载挂起或报错时本地修改仍可上传；上传回执不能代替本机合并，也不会清除下载错误。仅 SSE 返回 426 时直接进入低频轮询，由 HTTP 推拉确认版本是否兼容。
 - 客户端为每个同步服务实例在内存中生成随机 UUID，通过可选请求头 `x-folinel-sync-client` 关联 Push 和 SSE。写入成功且内容改变后，仅跳过同一内容库中唯一匹配的连接；标识缺失、无效或重复时仍通知所有连接。标识不落库、不参与鉴权，不需要设备绑定或协议升级。
 - 每个前台客户端最多保留一条 SSE，手动同步复用健康连接。服务端监听实际网络连接的 EOF／错误，断开和写入超时会释放连接名额；同账号最多 16 条、全局最多 512 条活动 SSE 属于资源保护，不是登录设备额度。SSE 返回 429 不影响账号和 HTTP 推拉。连续 3 次通知连接失败后，客户端每隔 5 分钟尝试重连，前台每 3 分钟通过 HTTP 补拉；重新连接时立即补拉并停止轮询。
@@ -66,7 +67,7 @@ BETTER_AUTH_TRUSTED_ORIGINS=https://whispera.ink,https://admin.whispera.ink
 
 先构建后台及 Dart bundle，再停服切换。也可在匹配 Linux x64 的构建机运行 `bash deploy/build-release.sh /绝对路径/新发布目录`，上传完整产物后通过 `FOLINEL_RELEASE_DIR=/opt/folinel/releases/版本` 指定。服务器有 Caddy 时可先执行 `python3 deploy/tests/proxy-smoke.py /绝对路径/新发布目录`，仅在回环地址使用临时数据库测试正文接口、推拉和 SSE。
 
-开发期协议头保持 `1`，仅检查健康接口和 SSE 无法判断是否已发布正文服务。使用协议头 `x-folinel-sync-version: 1`，不带登录凭据向 `body/put`、`body/get` POST 空 JSON，两者都应返回 401。若本机 8790 返回 401 而公网返回 404，检查代理对 `crdt/*` 子路径的转发。若本机也返回 404，检查 `folinel-crdt.service` 实际运行的 bundle。新版内容库需要 `article_objects` 和 `article_grants` 两张表。已有内容库若无法通过新版 `crdt_sync check`，停止切换并保留原库，勿执行 `reset`。
+协议头使用 `x-folinel-sync-version: 1`，首版包含 `article_notes`。尚未对外上线，开发期新增表不单独升级同步协议版本；Flutter、扩展与服务端仍须配套发布，缺少或不匹配的协议版本返回 426。已有日志与快照保留，Flutter 本机数据库升级到 v2 时仅增加表；本机数据库版本与同步协议版本独立。仅检查健康接口和 SSE 无法判断是否已发布正文服务。携带上述协议头、不带登录凭据向 `body/put`、`body/get` POST 空 JSON，两者都应返回 401。若本机 8790 返回 401 而公网返回 404，检查代理对 `crdt/*` 子路径的转发。若本机也返回 404，检查 `folinel-crdt.service` 实际运行的 bundle。新版内容库需要 `article_objects` 和 `article_grants` 两张表。已有内容库若无法通过新版 `crdt_sync check`，停止切换并保留原库，勿执行 `reset`。
 
 正常更新时，若原双服务在运行、原发布目录受管、账号库无需升级且两库复检通过，切换失败会尝试恢复原链接与服务配置，并检查两个健康接口。命令仍以失败退出。涉及迁移、重建或检查失败时不自动回退，需人工核对当前版本与两库后再启动兼容版本。
 

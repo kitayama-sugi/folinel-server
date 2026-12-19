@@ -69,7 +69,7 @@ def main(release):
                           .replace('127.0.0.1:8787', f'127.0.0.1:{api.server_port}') +
                           f'http://127.0.0.1:{proxy} {{\n\tbind 127.0.0.1\n\timport folinel_api\n}}\n')
         start(stack, ['caddy', 'run', '--config', config], proxy, env)
-        # 旧服务也使用协议头 1，单看推拉和 SSE 无法确认已部署独立正文接口。
+        # 分别验证正文、扩展投影和原生同步路由。
         markdown = 'Folinel 正文接口检查'
         key = 'p1:' + hashlib.sha256(('folinel.markdown.v1\0' + markdown).encode()).hexdigest()
         for route, payload, expected in [('body/put', {'key': key, 'markdown': markdown}, 200),
@@ -92,7 +92,7 @@ def main(release):
             response = stack.enter_context(connection.getresponse())
             assert response.status == 401, f'{route} 未登录检查 HTTP {response.status}'
         for route, payload in [('pull', {'versionVector': 'AA==', 'paged': True}),
-                               ('push', {'changes': []}), ('events', None)]:
+                               ('push', {'changes': []}), ('extension', {'version': 'AA=='}), ('events', None)]:
             connection = http.client.HTTPConnection('127.0.0.1', proxy, timeout=4)
             stack.callback(connection.close)
             connection.request('POST' if payload else 'GET', '/api/v1/account/library/crdt/' + route,
@@ -101,7 +101,9 @@ def main(release):
                                 'Content-Type': 'application/json', 'x-folinel-sync-version': '1'})
             response = stack.enter_context(connection.getresponse())
             assert response.status == 200 and response.getheader('x-folinel-sync-version') == '1'
-            if payload:
+            if route == 'extension':
+                assert json.load(response) == {'version': 'AA=='}
+            elif payload:
                 assert json.load(response)['versionVector'] == 'AA=='
             else:
                 assert not response.getheader('Content-Encoding')

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:crdt_lf/crdt_lf.dart';
 
+// 开发期尚未对外发布，新增 article_notes 仍属于首版同步协议。
 const syncProtocolVersion = '1';
 const syncProtocolHeader = 'x-folinel-sync-version';
 // 仅关联同一前台实例的 Push 和 SSE，不用于鉴权、持久化或设备计数。

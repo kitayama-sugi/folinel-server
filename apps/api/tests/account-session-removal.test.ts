@@ -71,6 +71,29 @@ afterEach(async () => {
 });
 
 describe('删除设备及会话管理，保留基础认证', () => {
+  it('扩展在不携带站点 Cookie 时可使用邮箱登录和退出', async () => {
+    const origin = 'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const post = (path: string, body: object, bearer?: string) =>
+      app.handle(
+        new Request(`http://localhost/api/auth/${path}`, {
+          method: 'POST',
+          headers: {
+            origin,
+            'content-type': 'application/json',
+            'sec-fetch-site': 'cross-site',
+            'sec-fetch-mode': 'cors',
+            ...(bearer && { authorization: `Bearer ${bearer}` }),
+          },
+          body: JSON.stringify(body),
+        }),
+      );
+    const response = await post('sign-in/email', { email, password });
+    expect(response.status).toBe(200);
+    const bearer = response.headers.get('set-auth-token');
+    if (!bearer) throw new Error('未收到登录回执');
+    expect((await post('sign-out', {}, bearer)).status).toBe(200);
+  });
+
   it('普通基础会话无需设备关联即可查询和选库', async () => {
     const current = await request('/api/auth/get-session');
     expect(current.status).toBe(200);

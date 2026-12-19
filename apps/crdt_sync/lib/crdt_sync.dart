@@ -11,6 +11,7 @@ import 'package:http/http.dart' as http;
 import 'src/article_bodies.dart';
 import 'src/database.dart';
 import 'src/document_queue.dart';
+import 'src/extension_library.dart';
 import 'src/sse_hub.dart';
 
 typedef Authorize = Future<String?> Function(String bearer);
@@ -179,6 +180,7 @@ class CrdtServer {
         return;
       }
       if (path != '/api/v1/account/library/crdt/push' &&
+          path != '/api/v1/account/library/crdt/extension' &&
           path != '/api/v1/account/library/crdt/pull' &&
           path != '/api/v1/account/library/crdt/body/put' &&
           path != '/api/v1/account/library/crdt/body/get' &&
@@ -208,6 +210,17 @@ class CrdtServer {
         return;
       }
 
+      if (path.endsWith('/extension') && request.method == 'POST') {
+        final result = await _store.extension(
+          libraryId,
+          await _readJsonBody(request),
+        );
+        if (result['changed'] == true) {
+          _sse.notify(libraryId, sender: _syncClientId(request));
+        }
+        await _writeJson(request.response, HttpStatus.ok, result);
+        return;
+      }
       if (path.contains('/crdt/body/') && request.method == 'POST') {
         final data = await _readJsonBody(request);
         final key = checkedBodyKey(data['key']);
@@ -481,6 +494,36 @@ class _DocumentStore {
   final _queues = DocumentQueue();
   bool _closed = false;
 
+  Future<Map<String, Object?>> extension(
+    String libraryId,
+    Map<String, Object?> request,
+  ) => _withEntry(libraryId, (entry) async {
+    final doc = await _open(libraryId, entry);
+    final before = doc.getVersionVector();
+    final handler = libraryHandler(doc);
+    final op = request['operation'];
+    if (op == null) {
+      final version = base64Encode(before.toBytes());
+      return {
+        'version': version,
+        if (request['version'] != version)
+          'articles': ExtensionLibrary(handler.value).articles(),
+      };
+    }
+    if (op is! Map<String, dynamic>) throw const FormatException('操作无效');
+    final projection = ExtensionLibrary(handler.value)..apply(op);
+    if (projection.events.isEmpty) return {'changed': false};
+    handler.dispatchAll(projection.events);
+    await _persist(
+      entry,
+      doc,
+      before,
+      doc.exportChangesNewerThan(before),
+      false,
+    );
+    return {'changed': true};
+  });
+
   Future<Map<String, Object?>> pull(
     String libraryId,
     Map<String, Object?> request,
@@ -516,21 +559,31 @@ class _DocumentStore {
     }
     final changed = applied > 0 || needsSnapshot;
     if (changed) {
-      final compacted = _compactIfNeeded(doc, base);
-      if (compacted != null) {
-        entry.document = compacted;
-        doc.dispose();
-      }
-      final replaced = needsSnapshot || compacted != null;
-      await _save(entry.document!, pending, replaceSnapshot: replaced);
-      if (replaced) entry.pages.clear();
-      entry.measure();
+      await _persist(entry, doc, base, pending, needsSnapshot);
     }
     return (
       versionVector: entry.document!.getVersionVector(),
       changed: changed,
     );
   });
+
+  Future<void> _persist(
+    _DocumentEntry entry,
+    CRDTDocument doc,
+    VersionVector base,
+    List<Change> pending,
+    bool needsSnapshot,
+  ) async {
+    final compacted = _compactIfNeeded(doc, base);
+    if (compacted != null) {
+      entry.document = compacted;
+      doc.dispose();
+    }
+    final replaced = needsSnapshot || compacted != null;
+    await _save(entry.document!, pending, replaceSnapshot: replaced);
+    if (replaced) entry.pages.clear();
+    entry.measure();
+  }
 
   // 快照向量也是客户端能直接拉增量的下界。只把较早的变更折入快照，
   // 让近期客户端在压缩、卸载或重启后仍能用原来的版本向量续拉。

@@ -254,6 +254,7 @@ const libraryKeys = <String, List<String>>{
   'entry_tags': ['entry_id', 'tag_id'],
   'reading_positions': ['entry_id'],
   'annotations': ['id'],
+  'article_notes': ['entry_id'],
   'thought_texts': ['annotation_id', 'writer'],
   'ai_conversations': ['id'],
   'ai_messages': ['id'],
