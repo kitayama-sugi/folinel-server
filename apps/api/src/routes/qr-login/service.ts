@@ -16,7 +16,9 @@ import {
 } from './access';
 import { QrLoginError, qrKnownError } from './errors';
 
-const clientId = 'folinel-desktop';
+type LoginClientId = 'folinel-desktop' | 'folinel-extension';
+const desktopClientId: LoginClientId = 'folinel-desktop';
+export const extensionClientId: LoginClientId = 'folinel-extension';
 export const QR_USER_CODE_PATTERN = '^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{32}$';
 export const QR_DEVICE_CODE_PATTERN = '^[a-zA-Z0-9]{40}$';
 const userCodeInput = z.string().regex(new RegExp(QR_USER_CODE_PATTERN));
@@ -38,22 +40,33 @@ function parseCode(input: string, schema: typeof userCodeInput) {
   if (!parsed.success) throw new QrLoginError('INVALID_REQUEST');
   return parsed.data;
 }
-function assertUsable(row: typeof deviceCode.$inferSelect | undefined) {
+function assertUsable(
+  row: typeof deviceCode.$inferSelect | undefined,
+  clientId: LoginClientId,
+) {
   if (!row || row.clientId !== clientId)
     throw new QrLoginError('QR_LOGIN_INVALID');
   if (row.expiresAt.getTime() <= Date.now())
     throw new QrLoginError('QR_LOGIN_EXPIRED');
   return row;
 }
-async function findUserCode(tx: SqliteTransaction, userCode: string) {
+async function findUserCode(
+  tx: SqliteTransaction,
+  userCode: string,
+  clientId: LoginClientId,
+) {
   const [row] = await tx
     .select()
     .from(deviceCode)
     .where(eq(deviceCode.userCode, userCode));
-  return assertUsable(row);
+  return assertUsable(row, clientId);
 }
 
-export async function createQrLogin(database: Database = db) {
+// 两类客户端只复用官方授权和事务规则，请求码不能跨客户端使用。
+export async function createQrLogin(
+  database: Database = db,
+  clientId: LoginClientId = desktopClientId,
+) {
   await consumeQrLimit(qrCreationLimiter, 'create');
   return database.transaction(async (tx) => {
     await tx.delete(deviceCode).where(lte(deviceCode.expiresAt, new Date()));
@@ -66,7 +79,7 @@ export async function createQrLogin(database: Database = db) {
     const generated = generatedInput.parse(
       await scoped.api.deviceCode({ body: { client_id: clientId } }),
     );
-    const saved = await findUserCode(tx, generated.user_code);
+    const saved = await findUserCode(tx, generated.user_code, clientId);
     if (
       saved.deviceCode !== generated.device_code ||
       saved.status !== 'pending' ||
@@ -77,11 +90,16 @@ export async function createQrLogin(database: Database = db) {
     expected.searchParams.set('user_code', generated.user_code);
     if (generated.verification_uri_complete !== expected.toString())
       throw new Error('扫码验证地址异常。');
+    const verificationUri =
+      clientId === extensionClientId
+        ? new URL('https://whispera.ink/extension-authorize')
+        : expected;
+    verificationUri.searchParams.set('user_code', generated.user_code);
     return {
       data: {
         deviceCode: generated.device_code,
         userCode: generated.user_code,
-        verificationUri: expected.toString(),
+        verificationUri: verificationUri.toString(),
         expiresAt: saved.expiresAt.toISOString(),
         expiresIn: generated.expires_in,
         interval: generated.interval,
@@ -93,27 +111,31 @@ export async function createQrLogin(database: Database = db) {
 export async function reviewQrLogin(
   input: { authorization: string; userCode: string },
   database: Database = db,
+  clientId: LoginClientId = desktopClientId,
 ) {
   const code = parseCode(input.userCode, userCodeInput);
   return database.transaction(async (tx) => {
     const { current, scoped } = await requireQrActor(tx, input.authorization);
     await consumeQrLimit(qrReviewLimiter, current.user.id);
-    const row = await findUserCode(tx, code);
+    const row = await findUserCode(tx, code, clientId);
     if (row.userId && row.userId !== current.user.id)
       throw new QrLoginError('QR_LOGIN_CLAIMED');
     await scoped.api.deviceVerify({
       query: { user_code: code },
       headers: new Headers({ authorization: input.authorization }),
     });
-    const saved = await findUserCode(tx, code);
+    const saved = await findUserCode(tx, code, clientId);
     if (saved.userId !== current.user.id)
       throw new Error('扫码请求账号绑定失败。');
     await requireQrActor(tx, input.authorization);
-    assertUsable(saved);
+    assertUsable(saved, clientId);
     return {
       data: {
         userCode: code,
-        clientName: 'Folinel 桌面端' as const,
+        clientName:
+          clientId === extensionClientId
+            ? 'Lateron 浏览器扩展'
+            : 'Folinel 桌面端',
         status: saved.status,
         expiresAt: saved.expiresAt.toISOString(),
       },
@@ -124,12 +146,13 @@ export async function reviewQrLogin(
 export async function decideQrLogin(
   input: { authorization: string; userCode: string; approve: boolean },
   database: Database = db,
+  clientId: LoginClientId = desktopClientId,
 ) {
   const code = parseCode(input.userCode, userCodeInput);
   return database.transaction(async (tx) => {
     const { current, scoped } = await requireQrActor(tx, input.authorization);
     await consumeQrLimit(qrReviewLimiter, current.user.id);
-    const row = await findUserCode(tx, code);
+    const row = await findUserCode(tx, code, clientId);
     if (row.userId && row.userId !== current.user.id)
       throw new QrLoginError('QR_LOGIN_CLAIMED');
     if (row.userId !== current.user.id || row.status !== 'pending')
@@ -157,10 +180,16 @@ export async function decideQrLogin(
       tx,
       current.user.id,
       row.id,
-      input.approve ? 'session.qr_approved' : 'session.qr_denied',
+      clientId === extensionClientId
+        ? input.approve
+          ? 'session.extension_approved'
+          : 'session.extension_denied'
+        : input.approve
+          ? 'session.qr_approved'
+          : 'session.qr_denied',
     );
     await requireQrActor(tx, input.authorization);
-    assertUsable(saved);
+    assertUsable(saved, clientId);
     return { data: { status } };
   });
 }
@@ -173,6 +202,7 @@ type PollResult = {
 export async function pollQrLogin(
   input: { deviceCode: string },
   database: Database = db,
+  clientId: LoginClientId = desktopClientId,
 ): Promise<PollResult> {
   const code = parseCode(input.deviceCode, deviceCodeInput);
   await consumeQrLimit(qrPollingLimiter, 'poll');
@@ -249,7 +279,14 @@ export async function pollQrLogin(
       });
       if (!desktop || desktop.user.id !== row.userId)
         throw new Error('扫码登录会话保存失败。');
-      await writeQrAudit(tx, desktop.user.id, row.id, 'session.qr_logged_in');
+      await writeQrAudit(
+        tx,
+        desktop.user.id,
+        row.id,
+        clientId === extensionClientId
+          ? 'session.extension_logged_in'
+          : 'session.qr_logged_in',
+      );
       const phone = await requireQrApproval(
         tx,
         row.approvalSessionId,

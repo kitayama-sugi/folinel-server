@@ -6,6 +6,7 @@ import { adminRoutes } from './routes/admin';
 import { aiPointsRoutes } from './routes/ai-points';
 import { passwordResetRoutes } from './routes/auth-password-reset';
 import { registrationRoutes } from './routes/auth-registration';
+import { extensionLoginRoutes } from './routes/extension-login';
 import { qrLoginRoutes } from './routes/qr-login';
 import { siteSettingsRoutes } from './routes/site-settings';
 import { systemRoutes } from './routes/system';
@@ -26,6 +27,7 @@ export function createApp(authHandler?: AuthHandler, options: AppOptions = {}) {
     .use(registrationRoutes)
     .use(passwordResetRoutes)
     .use(qrLoginRoutes)
+    .use(extensionLoginRoutes)
     .use(accountRoutes)
     .use(aiPointsRoutes)
     .use(adminRoutes)

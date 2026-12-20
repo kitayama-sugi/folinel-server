@@ -80,7 +80,10 @@ export async function writeQrAudit(
   eventType:
     | 'session.qr_approved'
     | 'session.qr_denied'
-    | 'session.qr_logged_in',
+    | 'session.qr_logged_in'
+    | 'session.extension_approved'
+    | 'session.extension_denied'
+    | 'session.extension_logged_in',
 ) {
   const [saved] = await tx
     .insert(auditEvent)

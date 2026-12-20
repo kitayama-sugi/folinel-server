@@ -125,7 +125,8 @@ export function createAuthOptions(input: {
         deviceCodeLength: 40,
         userCodeLength: 32,
         verificationUri: 'folinel://login/qr',
-        validateClient: (clientId) => clientId === 'folinel-desktop',
+        validateClient: (clientId) =>
+          clientId === 'folinel-desktop' || clientId === 'folinel-extension',
       }),
       admin({
         ac: adminAccessControl,
