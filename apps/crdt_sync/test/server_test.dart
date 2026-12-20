@@ -158,7 +158,7 @@ void main() {
         headers: {
           HttpHeaders.authorizationHeader: bearer,
           HttpHeaders.contentTypeHeader: 'application/json',
-          if (version != null) syncProtocolHeader: version,
+          syncProtocolHeader: ?version,
         },
         body: jsonEncode(encodePullRequest(versionVector: VersionVector({}))),
       );
@@ -345,6 +345,37 @@ void main() {
       await post('extension', {'version': response['version']}),
       isNot(contains('articles')),
     );
+    await write('unhighlight', 201, mark);
+    await write('flag', 202, {'field': 'is_read', 'value': true});
+    await write('position', 203, {
+      'block': 0,
+      'text': text,
+      'fraction': 0.3,
+      'progress': 0.4,
+    });
+    final web = await post('extension', {'reader': true});
+    expect(web['folders'], isEmpty);
+    final item = web['articles'].single;
+    expect(item['marks'].single['has_highlight'], 0);
+    expect(item['marks'].single['note'], '手机想法');
+    expect(item['entry']['is_read'], 1);
+    expect(item['position']['progress'], 0.4);
+    final other = {
+      ...mark,
+      'anchors': [
+        {...anchors.first, 'block': 1},
+      ],
+    };
+    await write('writeThought', 204, {...other, 'text': '独立想法'});
+    await pull();
+    final otherId = selectionKey('entry', text, other['anchors'] as List);
+    final annotation = rowKey('annotations', [otherId]);
+    expect(visibleRow(handler.value, annotation)?['has_highlight'], 0);
+    await write('highlight', 205, {...other, 'style': 'wavy'});
+    await write('writeThought', 206, {...other, 'text': ''});
+    await pull();
+    expect(visibleRow(handler.value, annotation)?['style'], 'wavy');
+    expect(visibleRow(handler.value, annotation)?['has_highlight'], 1);
     await write('delete', 300, {});
     await pull();
     expect(visibleRows(handler.value), isEmpty);

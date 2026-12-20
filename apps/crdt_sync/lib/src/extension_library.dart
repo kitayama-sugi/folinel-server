@@ -22,7 +22,7 @@ class ExtensionLibrary {
       .where((e) => e.key.startsWith('["$name",'))
       .map((e) => e.value);
 
-  List<Row> articles() {
+  List<Row> articles({bool reader = false}) {
     final entries = <String, Row>{};
     for (final entry in table('library_entries')) {
       final id = entry['id'] as String;
@@ -32,6 +32,7 @@ class ExtensionLibrary {
         'entry': entry,
         'content': content,
         'note': rows[rowKey('article_notes', [id])],
+        if (reader) 'position': rows[rowKey('reading_positions', [id])],
         'marks': <Row>[],
       };
     }
@@ -162,6 +163,52 @@ class ExtensionLibrary {
       return;
     }
     if (entry == null) return; // 另一端已删除。只有显式保存可以重新创建文章。
+    if (op['type'] == 'flag') {
+      final field = op['field'];
+      final value = op['value'];
+      if (!{'is_read', 'is_starred', 'is_archived'}.contains(field) ||
+          value is! bool) {
+        throw const FormatException('文章状态无效');
+      }
+      put('library_entries', [id], {field as String: value ? 1 : 0});
+      return;
+    }
+    if (op['type'] == 'position') {
+      final block = op['block'];
+      final fraction = op['fraction'];
+      final progress = op['progress'];
+      if (block is! int ||
+          block < 0 ||
+          fraction is! num ||
+          fraction < 0 ||
+          fraction > 1 ||
+          progress is! num ||
+          progress < 0 ||
+          progress > 1) {
+        throw const FormatException('阅读位置无效');
+      }
+      put(
+        'reading_positions',
+        [id],
+        {
+          'entry_id': id,
+          'position_json': jsonEncode({
+            'version': 1,
+            'block': block,
+            'text': _text(op['text'], empty: true),
+            'offset': null,
+            'fraction': fraction,
+            'viewportOffset': 0,
+            'progress': progress,
+            'atEnd': progress == 1,
+          }),
+          'progress': progress.toDouble(),
+          'updated_at': seconds,
+        },
+        create: true,
+      );
+      return;
+    }
     if (op['type'] == 'note') {
       put(
         'article_notes',
@@ -180,9 +227,29 @@ class ExtensionLibrary {
     final quote = _text(op['quote']);
     final mark = selectionKey(id, quote, anchors);
     final previous = rows[rowKey('annotations', [mark])];
-    if (op['type'] != 'add' && previous == null) return;
-    if (op['type'] == 'add' || op['type'] == 'color') {
-      final color = _text(op['color']);
+    // 网页与原生端一样，取消线条不删除想法。扩展的 remove 仍删除两者。
+    if (op['type'] == 'unhighlight') {
+      if (previous != null) put('annotations', [mark], {'has_highlight': 0});
+      return;
+    }
+    final thought = op['type'] == 'writeThought';
+    final highlight = op['type'] == 'highlight';
+    if (!thought && !highlight && op['type'] != 'add' && previous == null) {
+      return;
+    }
+    if (highlight ||
+        (thought && previous == null) ||
+        op['type'] == 'add' ||
+        op['type'] == 'color') {
+      final color = thought ? 'purple' : _text(op['color']);
+      final style = highlight
+          ? _text(op['style'])
+          : thought
+          ? 'underline'
+          : 'background';
+      if (!{'background', 'underline', 'wavy'}.contains(style)) {
+        throw const FormatException('无效线型');
+      }
       if (!{'pink', 'purple', 'blue', 'green', 'yellow'}.contains(color)) {
         throw const FormatException('无效颜色');
       }
@@ -196,16 +263,18 @@ class ExtensionLibrary {
             'quote': quote,
             'anchors_json': jsonEncode(anchors),
             'body_key': rows[rowKey('content_bodies', [id])]?['body_key'],
-            'style': 'background',
             'note': '',
             'created_at': seconds,
           },
+          if (previous == null || highlight) 'style': style,
           'color': color,
-          'has_highlight': 1,
+          'has_highlight': thought ? 0 : 1,
         },
         create: previous == null,
       );
-    } else if (op['type'] == 'remove' || op['type'] == 'thought') {
+      if (!thought) return;
+    }
+    if (op['type'] == 'remove' || op['type'] == 'thought' || thought) {
       if (op['type'] == 'remove') {
         put('annotations', [mark], {'has_highlight': 0});
       }

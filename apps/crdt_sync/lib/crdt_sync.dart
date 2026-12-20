@@ -504,10 +504,22 @@ class _DocumentStore {
     final op = request['operation'];
     if (op == null) {
       final version = base64Encode(before.toBytes());
+      final reader = request['reader'] == true;
+      if (request['version'] == version) return {'version': version};
+      final projection = ExtensionLibrary(handler.value);
       return {
         'version': version,
-        if (request['version'] != version)
-          'articles': ExtensionLibrary(handler.value).articles(),
+        'articles': projection.articles(reader: reader),
+        if (reader) ...{
+          'reader': true,
+          for (final table in [
+            'folders',
+            'tags',
+            'entry_folders',
+            'entry_tags',
+          ])
+            table: projection.table(table).toList(),
+        },
       };
     }
     if (op is! Map<String, dynamic>) throw const FormatException('操作无效');
