@@ -40,7 +40,7 @@ function call(url: string, method = 'GET', body?: unknown, owner = 'root') {
         authorization: `Bearer ${owner}-test`,
         'content-type': 'application/json',
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     }),
   );
 }
