@@ -80,6 +80,7 @@ export async function requireAdminSession(
     aiProvider?: Array<'read' | 'publish' | 'test'>;
     opsAlert?: Array<'read' | 'publish' | 'test'>;
     opsBackup?: Array<'read' | 'publish' | 'test' | 'run'>;
+    opsMetrics?: Array<'read'>;
     session?: Array<'list' | 'revoke'>;
     membership?: Array<'get'>;
     redemptionCode?: Array<'create' | 'list' | 'get' | 'disable'>;

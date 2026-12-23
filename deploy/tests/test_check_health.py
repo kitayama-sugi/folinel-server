@@ -231,6 +231,113 @@ class CheckHealthTests(unittest.TestCase):
         self.assertIn('恢复', ev_ok['title'])
         self.assertEqual(ev_ok['kind'], 'recovered')
 
+    def test_proc_parsers_and_rate_calculators(self):
+        stat1 = 'cpu  1000 100 500 8000 200 50 50 100 0 0\ncpu0 500 50 250 4000 100 25 25 50 0 0\n'
+        stat2 = 'cpu  1200 100 600 8500 300 50 50 200 0 0\n'
+        c1 = monitor.parse_proc_stat_cpu(stat1)
+        c2 = monitor.parse_proc_stat_cpu(stat2)
+        pct = monitor.compute_cpu_percentages(c1, c2)
+        # delta total = 200+0+100+500+100+0+0+100 = 1000
+        # busy = 1000 - 500 - 100 = 400 -> 40.0%
+        self.assertEqual(pct['totalPercent'], 40.0)
+        self.assertEqual(pct['userPercent'], 20.0)
+        self.assertEqual(pct['systemPercent'], 10.0)
+        self.assertEqual(pct['iowaitPercent'], 10.0)
+        self.assertEqual(pct['stealPercent'], 10.0)
+
+        mem_text = '\n'.join([
+            'MemTotal:       4000000 kB',
+            'MemFree:        1000000 kB',
+            'MemAvailable:   2500000 kB',
+            'Buffers:         200000 kB',
+            'Cached:          800000 kB',
+            'SReclaimable:    100000 kB',
+            'SwapTotal:      1000000 kB',
+            'SwapFree:        750000 kB',
+        ])
+        mem = monitor.parse_proc_meminfo(mem_text)
+        self.assertEqual(mem['totalBytes'], 4000000 * 1024)
+        self.assertEqual(mem['usedBytes'], 1500000 * 1024)
+        self.assertEqual(mem['usedPercent'], 37.5)
+        self.assertEqual(mem['swapUsedPercent'], 25.0)
+        self.assertEqual(mem['cachedBytes'], 900000 * 1024)
+
+        disk_text = '\n'.join([
+            '   7       0 loop0 99 0 999 0 0 0 0 0 0 0 0 0 0 0',
+            ' 254       0 vda 100 0 2000 0 50 0 1000 0 0 0 0 0 0 0',
+            ' 254       1 vda1 100 0 2000 0 50 0 1000 0 0 0 0 0 0',
+        ])
+        d1 = monitor.parse_proc_diskstats(disk_text)
+        # 仅统计整盘 vda，跳过 loop0 和已含父盘的分区 vda1
+        self.assertEqual(d1['readsCompleted'], 100)
+        self.assertEqual(d1['sectorsRead'], 2000)
+        d2 = {'readsCompleted': 160, 'writesCompleted': 80, 'sectorsRead': 2400, 'sectorsWritten': 1200}
+        dio = monitor.compute_disk_io_rates(d1, d2, 10.0)
+        self.assertEqual(dio['readBytesPerSec'], 20480.0)
+        self.assertEqual(dio['writeBytesPerSec'], 10240.0)
+        self.assertEqual(dio['readIops'], 6.0)
+        self.assertEqual(dio['writeIops'], 3.0)
+
+        net_text = '\n'.join([
+            'Inter-|   Receive |  Transmit',
+            ' face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed',
+            '    lo: 999999 999 0 0 0 0 0 0 999999 999 0 0 0 0 0 0',
+            '  eth0: 10000 100 0 0 0 0 0 0 20000 200 0 0 0 0 0 0',
+        ])
+        n1 = monitor.parse_proc_net_dev(net_text)
+        self.assertEqual(n1['rxBytes'], 10000)
+        self.assertEqual(n1['txBytes'], 20000)
+        n2 = {'rxBytes': 15000, 'txBytes': 30000, 'rxPackets': 150, 'txPackets': 250}
+        nio = monitor.compute_net_rates(n1, n2, 10.0)
+        self.assertEqual(nio['rxBytesPerSec'], 500.0)
+        self.assertEqual(nio['txBytesPerSec'], 1000.0)
+
+        tcp_text = '\n'.join([
+            '  sl  local_address rem_address   st tx_queue rx_queue',
+            '   0: 0100007F:2253 00000000:0000 0A 00000000:00000000',
+            '   1: 0100007F:2253 0100007F:C350 01 00000000:00000000',
+            '   2: 0100007F:2253 0100007F:C351 06 00000000:00000000',
+            '   3: 0100007F:2253 0100007F:C352 08 00000000:00000000',
+        ])
+        tcp = monitor.parse_proc_net_tcp([tcp_text])
+        self.assertEqual(tcp, {'established': 1, 'timeWait': 1, 'listen': 1, 'closeWait': 1, 'total': 4})
+
+    def test_update_metrics_history_rolls_up_5m_and_prunes_old_samples(self):
+        base_ts = 1_798_000_200  # 300s 桶起点
+        host = {'hostname': 'test-host', 'cpuCores': 4}
+        old_raw = {'ts': base_ts - 25 * 3600, 'cpuTotal': 1.0}
+        old_rollup = {'ts': base_ts - 8 * 86400, 'cpuTotal': 1.0, '_n': 1}
+        existing = {'raw1m': [old_raw], 'rollup5m': [old_rollup]}
+
+        p1 = {
+            'ts': base_ts + 10,
+            'cpuTotal': 20.0,
+            'cpuUser': 10.0,
+            'memUsedBytes': 1000,
+            'dbWriteP95Ms': 5.0,
+            'http1mTotal': 10,
+        }
+        p2 = {
+            'ts': base_ts + 70,
+            'cpuTotal': 40.0,
+            'cpuUser': 30.0,
+            'memUsedBytes': 2000,
+            'dbWriteP95Ms': 15.0,
+            'http1mTotal': 30,
+        }
+        h1 = monitor.update_metrics_history(existing, host, {'level': 'ok'}, p1, base_ts + 10)
+        h2 = monitor.update_metrics_history(h1, host, {'level': 'ok'}, p2, base_ts + 70)
+        self.assertEqual(len(h2['raw1m']), 2)
+        self.assertEqual(len(h2['rollup5m']), 1)
+        bucket = h2['rollup5m'][0]
+        self.assertEqual(bucket['ts'], base_ts)
+        # cpuTotal / dbWriteP95Ms 取桶内峰值，cpuUser / memUsedBytes / http1mTotal 取均值
+        self.assertEqual(bucket['cpuTotal'], 40.0)
+        self.assertEqual(bucket['dbWriteP95Ms'], 15.0)
+        self.assertEqual(bucket['cpuUser'], 20.0)
+        self.assertEqual(bucket['memUsedBytes'], 1500)
+        self.assertEqual(bucket['http1mTotal'], 20)
+
 
 if __name__ == '__main__':
     unittest.main()

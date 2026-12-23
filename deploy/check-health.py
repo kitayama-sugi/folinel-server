@@ -12,14 +12,15 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-
 _SCRIPT_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
@@ -74,11 +75,18 @@ def _threshold_level(value, warn, crit):
         return 'warn'
     return 'ok'
 
-
 def read_caddy_log_window(log_path, window_seconds, now=None, max_bytes=MAX_LOG_SCAN_BYTES):
     """统计窗口内 Caddy JSON 访问日志状态码，容忍日志缺失、轮转或残缺行。"""
     now = time.time() if now is None else now
     cutoff = now - window_seconds
+    cutoff_1m = now - 60
+    recent_1m = {
+        'total': 0,
+        'status429': 0,
+        'status502': 0,
+        'status503': 0,
+        'status5xx': 0,
+    }
     result = {
         'present': False,
         'total': 0,
@@ -87,6 +95,7 @@ def read_caddy_log_window(log_path, window_seconds, now=None, max_bytes=MAX_LOG_
         'status503': 0,
         'status5xx': 0,
         'parseErrors': 0,
+        'recent1m': recent_1m,
     }
     path = Path(log_path)
     if not path.is_file():
@@ -124,10 +133,19 @@ def read_caddy_log_window(log_path, window_seconds, now=None, max_bytes=MAX_LOG_
                     result['status503'] += 1
                 if 500 <= status <= 599:
                     result['status5xx'] += 1
+                if ts >= cutoff_1m:
+                    recent_1m['total'] += 1
+                    if status == 429:
+                        recent_1m['status429'] += 1
+                    elif status == 502:
+                        recent_1m['status502'] += 1
+                    elif status == 503:
+                        recent_1m['status503'] += 1
+                    if 500 <= status <= 599:
+                        recent_1m['status5xx'] += 1
     except OSError:
         result['present'] = False
     return result
-
 
 def parse_crdt_metrics_lines(lines):
     """解析 journalctl 输出中的 crdt_metrics JSON 行并聚合窗口统计。"""
@@ -222,6 +240,47 @@ def read_proc_rss_bytes(pid):
     return None
 
 
+def read_proc_details(pid):
+    """只读采集单个进程的 RSS、线程数、打开 FD 数与累计 CPU ticks。"""
+    rss = None
+    threads = None
+    fd_count = None
+    cpu_ticks = None
+    pid_int = int(pid)
+    try:
+        for line in Path(f'/proc/{pid_int}/status').read_text().splitlines():
+            if line.startswith('VmRSS:'):
+                parts = line.split()
+                if len(parts) >= 2:
+                    rss = int(parts[1]) * 1024
+            elif line.startswith('Threads:'):
+                parts = line.split()
+                if len(parts) >= 2:
+                    threads = int(parts[1])
+    except (OSError, ValueError):
+        pass
+    try:
+        fd_count = len(os.listdir(f'/proc/{pid_int}/fd'))
+    except OSError:
+        pass
+    try:
+        stat_text = Path(f'/proc/{pid_int}/stat').read_text()
+        rparen = stat_text.rfind(')')
+        if rparen >= 0:
+            rest = stat_text[rparen + 2 :].split()
+            # 字段 14 (utime) 与 15 (stime)，在 ')' 后索引为 11 和 12
+            if len(rest) > 12:
+                cpu_ticks = int(rest[11]) + int(rest[12])
+    except (OSError, ValueError):
+        pass
+    return {
+        'rssBytes': rss,
+        'threads': threads,
+        'fdCount': fd_count,
+        'cpuTicks': cpu_ticks,
+    }
+
+
 def inspect_unit(unit):
     cmd = [
         'systemctl', 'show', unit,
@@ -230,18 +289,39 @@ def inspect_unit(unit):
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=5)
     except (OSError, subprocess.SubprocessError):
-        return {'unit': unit, 'activeState': 'unknown', 'rssBytes': None}
+        return {
+            'unit': unit,
+            'activeState': 'unknown',
+            'mainPid': 0,
+            'rssBytes': None,
+            'threads': None,
+            'fdCount': None,
+            'cpuTicks': None,
+            'cpuPercent': 0.0,
+        }
     props = dict(
         line.split('=', 1) for line in proc.stdout.splitlines() if '=' in line
     )
     active = props.get('ActiveState', 'unknown')
     pid = int(props.get('MainPID', '0') or '0')
-    rss = read_proc_rss_bytes(pid) if pid > 0 else None
+    details = read_proc_details(pid) if pid > 0 else {
+        'rssBytes': None, 'threads': None, 'fdCount': None, 'cpuTicks': None,
+    }
+    rss = details['rssBytes']
     if rss is None:
         mem = props.get('MemoryCurrent', '')
         if mem.isdigit():
             rss = int(mem)
-    return {'unit': unit, 'activeState': active, 'mainPid': pid, 'rssBytes': rss}
+    return {
+        'unit': unit,
+        'activeState': active,
+        'mainPid': pid,
+        'rssBytes': rss,
+        'threads': details['threads'],
+        'fdCount': details['fdCount'],
+        'cpuTicks': details['cpuTicks'],
+        'cpuPercent': 0.0,
+    }
 
 
 def inspect_storage(data_dir, library_db, account_db):
@@ -256,12 +336,26 @@ def inspect_storage(data_dir, library_db, account_db):
         usage_target = Path('/')
     usage = shutil.disk_usage(usage_target)
     used_percent = round(usage.used * 100.0 / usage.total, 2) if usage.total else 0.0
+    inode_total = 0
+    inode_used = 0
+    inode_percent = 0.0
+    try:
+        vfs = os.statvfs(usage_target)
+        inode_total = int(vfs.f_files)
+        inode_free = int(vfs.f_ffree)
+        inode_used = max(0, inode_total - inode_free)
+        inode_percent = round(inode_used * 100.0 / inode_total, 2) if inode_total else 0.0
+    except OSError:
+        pass
     return {
         'diskPath': str(usage_target),
         'diskTotalBytes': usage.total,
         'diskUsedBytes': usage.used,
         'diskFreeBytes': usage.free,
         'diskUsedPercent': used_percent,
+        'inodeTotal': inode_total,
+        'inodeUsed': inode_used,
+        'inodeUsedPercent': inode_percent,
         'libraryDbBytes': file_size(library_db),
         'libraryWalBytes': file_size(f'{library_db}-wal'),
         'libraryShmBytes': file_size(f'{library_db}-shm'),
@@ -270,6 +364,548 @@ def inspect_storage(data_dir, library_db, account_db):
     }
 
 
+def parse_proc_stat_cpu(text):
+    """解析 /proc/stat 首行汇总 CPU jiffies。"""
+    for line in text.splitlines():
+        if line.startswith('cpu '):
+            parts = line.split()[1:]
+            vals = [int(x) for x in parts[:8]]
+            while len(vals) < 8:
+                vals.append(0)
+            return {
+                'user': vals[0],
+                'nice': vals[1],
+                'system': vals[2],
+                'idle': vals[3],
+                'iowait': vals[4],
+                'irq': vals[5],
+                'softirq': vals[6],
+                'steal': vals[7],
+            }
+    return None
+
+
+def compute_cpu_percentages(prev, cur):
+    """基于两次 /proc/stat 快照计算 CPU 各分量百分比（0-100%）。"""
+    if not prev or not cur:
+        return {
+            'totalPercent': 0.0,
+            'userPercent': 0.0,
+            'systemPercent': 0.0,
+            'iowaitPercent': 0.0,
+            'stealPercent': 0.0,
+        }
+    keys = ('user', 'nice', 'system', 'idle', 'iowait', 'irq', 'softirq', 'steal')
+    deltas = {k: max(0, int(cur.get(k, 0)) - int(prev.get(k, 0))) for k in keys}
+    total = sum(deltas.values())
+    if total <= 0:
+        return {
+            'totalPercent': 0.0,
+            'userPercent': 0.0,
+            'systemPercent': 0.0,
+            'iowaitPercent': 0.0,
+            'stealPercent': 0.0,
+        }
+    user = deltas['user'] + deltas['nice']
+    system = deltas['system'] + deltas['irq'] + deltas['softirq']
+    iowait = deltas['iowait']
+    steal = deltas['steal']
+    busy = max(0, total - deltas['idle'] - iowait)
+    return {
+        'totalPercent': round(busy * 100.0 / total, 2),
+        'userPercent': round(user * 100.0 / total, 2),
+        'systemPercent': round(system * 100.0 / total, 2),
+        'iowaitPercent': round(iowait * 100.0 / total, 2),
+        'stealPercent': round(steal * 100.0 / total, 2),
+    }
+
+
+def parse_proc_meminfo(text):
+    """解析 /proc/meminfo 物理内存与 Swap 指标。"""
+    kv = {}
+    for line in text.splitlines():
+        if ':' not in line:
+            continue
+        key, raw = line.split(':', 1)
+        parts = raw.strip().split()
+        if not parts:
+            continue
+        try:
+            val = int(parts[0])
+        except ValueError:
+            continue
+        unit = parts[1].lower() if len(parts) > 1 else ''
+        kv[key] = val * 1024 if unit == 'kb' else val
+    total = kv.get('MemTotal', 0)
+    available = kv.get('MemAvailable', kv.get('MemFree', 0))
+    used = max(0, total - available)
+    buffers = kv.get('Buffers', 0)
+    cached = kv.get('Cached', 0) + kv.get('SReclaimable', 0)
+    swap_total = kv.get('SwapTotal', 0)
+    swap_free = kv.get('SwapFree', 0)
+    swap_used = max(0, swap_total - swap_free)
+    return {
+        'totalBytes': total,
+        'availableBytes': available,
+        'usedBytes': used,
+        'usedPercent': round(used * 100.0 / total, 2) if total > 0 else 0.0,
+        'buffersBytes': buffers,
+        'cachedBytes': cached,
+        'swapTotalBytes': swap_total,
+        'swapUsedBytes': swap_used,
+        'swapUsedPercent': round(swap_used * 100.0 / swap_total, 2) if swap_total > 0 else 0.0,
+    }
+
+
+_DISK_SKIP_PREFIXES = ('loop', 'ram', 'zram', 'sr', 'fd', 'dm-', 'md')
+_DISK_PART_RE = re.compile(r'^(?:sd|vd|hd|xvd)[a-z]+\d+$|^nvme\d+n\d+p\d+$|^mmcblk\d+p\d+$')
+
+
+def parse_proc_diskstats(text):
+    """解析 /proc/diskstats 聚合整块物理磁盘读写计数（避免分区重复计入）。"""
+    entries = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) < 14:
+            continue
+        name = parts[2]
+        if any(name.startswith(p) for p in _DISK_SKIP_PREFIXES):
+            continue
+        try:
+            entries[name] = {
+                'readsCompleted': int(parts[3]),
+                'sectorsRead': int(parts[5]),
+                'writesCompleted': int(parts[7]),
+                'sectorsWritten': int(parts[9]),
+            }
+        except ValueError:
+            continue
+    totals = {
+        'readsCompleted': 0,
+        'writesCompleted': 0,
+        'sectorsRead': 0,
+        'sectorsWritten': 0,
+    }
+    for name, item in entries.items():
+        if _DISK_PART_RE.match(name):
+            # 如果父整盘也在 diskstats 中则跳过分区，防止双倍统计
+            parent = re.sub(r'p?\d+$', '', name)
+            if parent in entries:
+                continue
+        for key in totals:
+            totals[key] += item[key]
+    return totals
+
+
+def compute_disk_io_rates(prev, cur, dt):
+    if not prev or not cur or dt <= 0:
+        return {
+            'readBytesPerSec': 0.0,
+            'writeBytesPerSec': 0.0,
+            'readIops': 0.0,
+            'writeIops': 0.0,
+        }
+    d_r_sec = max(0, int(cur.get('sectorsRead', 0)) - int(prev.get('sectorsRead', 0)))
+    d_w_sec = max(0, int(cur.get('sectorsWritten', 0)) - int(prev.get('sectorsWritten', 0)))
+    d_r_io = max(0, int(cur.get('readsCompleted', 0)) - int(prev.get('readsCompleted', 0)))
+    d_w_io = max(0, int(cur.get('writesCompleted', 0)) - int(prev.get('writesCompleted', 0)))
+    return {
+        'readBytesPerSec': round(d_r_sec * 512.0 / dt, 2),
+        'writeBytesPerSec': round(d_w_sec * 512.0 / dt, 2),
+        'readIops': round(d_r_io / dt, 2),
+        'writeIops': round(d_w_io / dt, 2),
+    }
+
+
+def parse_proc_net_dev(text):
+    """解析 /proc/net/dev 汇总全部非 lo 网卡收发字节与包数。"""
+    totals = {'rxBytes': 0, 'txBytes': 0, 'rxPackets': 0, 'txPackets': 0}
+    for line in text.splitlines()[2:]:
+        if ':' not in line:
+            continue
+        iface, rest = line.split(':', 1)
+        iface = iface.strip()
+        if not iface or iface == 'lo':
+            continue
+        parts = rest.split()
+        if len(parts) < 10:
+            continue
+        try:
+            totals['rxBytes'] += int(parts[0])
+            totals['rxPackets'] += int(parts[1])
+            totals['txBytes'] += int(parts[8])
+            totals['txPackets'] += int(parts[9])
+        except ValueError:
+            continue
+    return totals
+
+
+def compute_net_rates(prev, cur, dt):
+    if not prev or not cur or dt <= 0:
+        return {
+            'rxBytesPerSec': 0.0,
+            'txBytesPerSec': 0.0,
+            'rxPacketsPerSec': 0.0,
+            'txPacketsPerSec': 0.0,
+        }
+    d_rx = max(0, int(cur.get('rxBytes', 0)) - int(prev.get('rxBytes', 0)))
+    d_tx = max(0, int(cur.get('txBytes', 0)) - int(prev.get('txBytes', 0)))
+    d_rxp = max(0, int(cur.get('rxPackets', 0)) - int(prev.get('rxPackets', 0)))
+    d_txp = max(0, int(cur.get('txPackets', 0)) - int(prev.get('txPackets', 0)))
+    return {
+        'rxBytesPerSec': round(d_rx / dt, 2),
+        'txBytesPerSec': round(d_tx / dt, 2),
+        'rxPacketsPerSec': round(d_rxp / dt, 2),
+        'txPacketsPerSec': round(d_txp / dt, 2),
+    }
+
+
+def parse_proc_net_tcp(texts):
+    """解析 /proc/net/tcp 与 /proc/net/tcp6 统计 TCP 连接状态分布。"""
+    counts = {
+        'established': 0,
+        'timeWait': 0,
+        'listen': 0,
+        'closeWait': 0,
+        'total': 0,
+    }
+    state_map = {
+        '01': 'established',
+        '06': 'timeWait',
+        '08': 'closeWait',
+        '0A': 'listen',
+    }
+    for text in texts:
+        for line in text.splitlines()[1:]:
+            parts = line.split()
+            if len(parts) < 4:
+                continue
+            counts['total'] += 1
+            key = state_map.get(parts[3].upper())
+            if key:
+                counts[key] += 1
+    return counts
+
+
+def read_system_fd_info():
+    try:
+        parts = Path('/proc/sys/fs/file-nr').read_text().split()
+        if len(parts) >= 3:
+            return {'allocated': int(parts[0]), 'max': int(parts[2])}
+    except (OSError, ValueError):
+        pass
+    return {'allocated': 0, 'max': 0}
+
+
+def collect_system_telemetry(services, prev_counters, now):
+    """只读采集主机 CPU/负载/内存/Swap/磁盘IO/网络IO/TCP/FD 与进程 CPU%。"""
+    # 1. CPU & Load
+    cur_cpu = None
+    try:
+        cur_cpu = parse_proc_stat_cpu(Path('/proc/stat').read_text())
+    except OSError:
+        cur_cpu = None
+
+    prev_ts = float(prev_counters.get('ts', 0.0)) if isinstance(prev_counters, dict) else 0.0
+    dt = now - prev_ts if prev_ts > 0 and now > prev_ts else 0.0
+    prev_cpu = prev_counters.get('cpu') if isinstance(prev_counters, dict) else None
+    if prev_cpu is None and cur_cpu is not None:
+        # 首次采样没有前值，短暂停 200ms 取瞬时 CPU 占比
+        time.sleep(0.2)
+        try:
+            cur_cpu_2 = parse_proc_stat_cpu(Path('/proc/stat').read_text())
+        except OSError:
+            cur_cpu_2 = None
+        cpu_pct = compute_cpu_percentages(cur_cpu, cur_cpu_2)
+        if cur_cpu_2 is not None:
+            cur_cpu = cur_cpu_2
+    else:
+        cpu_pct = compute_cpu_percentages(prev_cpu, cur_cpu)
+
+    try:
+        l1, l5, l15 = os.getloadavg()
+    except OSError:
+        l1 = l5 = l15 = 0.0
+    cpu_info = {
+        **cpu_pct,
+        'load1': round(l1, 2),
+        'load5': round(l5, 2),
+        'load15': round(l15, 2),
+    }
+
+    # 2. Memory & Swap
+    try:
+        memory = parse_proc_meminfo(Path('/proc/meminfo').read_text())
+    except OSError:
+        memory = parse_proc_meminfo('')
+
+    # 3. Disk I/O
+    try:
+        cur_disk = parse_proc_diskstats(Path('/proc/diskstats').read_text())
+    except OSError:
+        cur_disk = None
+    disk_io = compute_disk_io_rates(
+        prev_counters.get('disk') if isinstance(prev_counters, dict) else None,
+        cur_disk,
+        dt,
+    )
+
+    # 4. Network I/O & TCP states & System FD
+    try:
+        cur_net = parse_proc_net_dev(Path('/proc/net/dev').read_text())
+    except OSError:
+        cur_net = None
+    net_io = compute_net_rates(
+        prev_counters.get('net') if isinstance(prev_counters, dict) else None,
+        cur_net,
+        dt,
+    )
+
+    tcp_texts = []
+    for tcp_path in ('/proc/net/tcp', '/proc/net/tcp6'):
+        try:
+            tcp_texts.append(Path(tcp_path).read_text())
+        except OSError:
+            pass
+    tcp_info = parse_proc_net_tcp(tcp_texts)
+    sys_fd = read_system_fd_info()
+
+    # 5. Per-service CPU% (normalized to total host CPU 0-100%)
+    clk_tck = os.sysconf('SC_CLK_TCK') if hasattr(os, 'sysconf') else 100
+    cpu_cores = max(1, os.cpu_count() or 1)
+    prev_procs = prev_counters.get('procs') if isinstance(prev_counters, dict) else {}
+    if not isinstance(prev_procs, dict):
+        prev_procs = {}
+    next_procs = {}
+    for unit, info in services.items():
+        pid = info.get('mainPid') or 0
+        ticks = info.get('cpuTicks')
+        cpu_percent = 0.0
+        if pid > 0 and isinstance(ticks, int):
+            next_procs[unit] = {'pid': pid, 'ticks': ticks}
+            prev_item = prev_procs.get(unit)
+            if (
+                isinstance(prev_item, dict)
+                and prev_item.get('pid') == pid
+                and isinstance(prev_item.get('ticks'), int)
+                and dt > 0
+            ):
+                d_ticks = max(0, ticks - prev_item['ticks'])
+                cpu_percent = round(
+                    min(100.0, (d_ticks / float(clk_tck)) * 100.0 / (dt * cpu_cores)),
+                    2,
+                )
+        info['cpuPercent'] = cpu_percent
+
+    # 6. Host metadata
+    uptime_sec = 0
+    try:
+        uptime_sec = int(float(Path('/proc/uptime').read_text().split()[0]))
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        kernel = os.uname().release
+    except AttributeError:
+        kernel = ''
+    host = {
+        'hostname': socket.gethostname(),
+        'kernel': kernel,
+        'cpuCores': cpu_cores,
+        'uptimeSeconds': uptime_sec,
+        'memTotalBytes': memory['totalBytes'],
+        'swapTotalBytes': memory['swapTotalBytes'],
+    }
+
+    next_counters = {
+        'ts': now,
+        'cpu': cur_cpu,
+        'disk': cur_disk,
+        'net': cur_net,
+        'procs': next_procs,
+    }
+    return {
+        'host': host,
+        'cpu': cpu_info,
+        'memory': memory,
+        'diskIo': disk_io,
+        'network': net_io,
+        'tcp': tcp_info,
+        'systemFd': sys_fd,
+    }, next_counters
+
+
+_ROLLUP_MAX_FIELDS = (
+    'cpuTotal',
+    'memUsedPercent',
+    'swapUsedPercent',
+    'diskUsedPercent',
+    'inodeUsedPercent',
+    'dbWriteP95Ms',
+    'dbWriteMaxMs',
+    'sseActive',
+    'sseRatio',
+)
+_ROLLUP_INT_FIELDS = {
+    'ts',
+    'memUsedBytes',
+    'memAvailableBytes',
+    'memCachedBytes',
+    'swapUsedBytes',
+    'diskUsedBytes',
+    'tcpEstablished',
+    'tcpTimeWait',
+    'tcpCloseWait',
+    'tcpListen',
+    'sysFdAllocated',
+    'sysFdMax',
+    'apiRssBytes',
+    'crdtRssBytes',
+    'caddyRssBytes',
+    'apiFdCount',
+    'crdtFdCount',
+    'caddyFdCount',
+    'libraryDbBytes',
+    'libraryWalBytes',
+    'accountDbBytes',
+    'accountWalBytes',
+    'http1mTotal',
+    'http1m429',
+    'http1m502',
+    'http1m5xx',
+    'sseActive',
+    'sseMaxGlobal',
+    'dbWriteCount',
+    'dbWriteSlowCount',
+}
+
+
+def build_history_point(now, telemetry, services, storage, caddy_log, crdt_metrics):
+    cpu = telemetry['cpu']
+    mem = telemetry['memory']
+    disk_io = telemetry['diskIo']
+    net = telemetry['network']
+    tcp = telemetry['tcp']
+    sys_fd = telemetry['systemFd']
+    recent_1m = caddy_log.get('recent1m') or {}
+    api_svc = services.get('folinel.service') or {}
+    crdt_svc = services.get('folinel-crdt.service') or {}
+    caddy_svc = services.get('caddy.service') or {}
+    return {
+        'ts': int(now),
+        'cpuTotal': float(cpu.get('totalPercent', 0.0)),
+        'cpuUser': float(cpu.get('userPercent', 0.0)),
+        'cpuSystem': float(cpu.get('systemPercent', 0.0)),
+        'cpuIowait': float(cpu.get('iowaitPercent', 0.0)),
+        'cpuSteal': float(cpu.get('stealPercent', 0.0)),
+        'load1': float(cpu.get('load1', 0.0)),
+        'load5': float(cpu.get('load5', 0.0)),
+        'load15': float(cpu.get('load15', 0.0)),
+        'memUsedBytes': int(mem.get('usedBytes', 0)),
+        'memAvailableBytes': int(mem.get('availableBytes', 0)),
+        'memCachedBytes': int(mem.get('buffersBytes', 0)) + int(mem.get('cachedBytes', 0)),
+        'memUsedPercent': float(mem.get('usedPercent', 0.0)),
+        'swapUsedBytes': int(mem.get('swapUsedBytes', 0)),
+        'swapUsedPercent': float(mem.get('swapUsedPercent', 0.0)),
+        'diskUsedBytes': int(storage.get('diskUsedBytes', 0)),
+        'diskUsedPercent': float(storage.get('diskUsedPercent', 0.0)),
+        'inodeUsedPercent': float(storage.get('inodeUsedPercent', 0.0)),
+        'diskReadBps': float(disk_io.get('readBytesPerSec', 0.0)),
+        'diskWriteBps': float(disk_io.get('writeBytesPerSec', 0.0)),
+        'diskReadIops': float(disk_io.get('readIops', 0.0)),
+        'diskWriteIops': float(disk_io.get('writeIops', 0.0)),
+        'netRxBps': float(net.get('rxBytesPerSec', 0.0)),
+        'netTxBps': float(net.get('txBytesPerSec', 0.0)),
+        'tcpEstablished': int(tcp.get('established', 0)),
+        'tcpTimeWait': int(tcp.get('timeWait', 0)),
+        'tcpCloseWait': int(tcp.get('closeWait', 0)),
+        'tcpListen': int(tcp.get('listen', 0)),
+        'sysFdAllocated': int(sys_fd.get('allocated', 0)),
+        'sysFdMax': int(sys_fd.get('max', 0)),
+        'apiRssBytes': int(api_svc.get('rssBytes') or 0),
+        'crdtRssBytes': int(crdt_svc.get('rssBytes') or 0),
+        'caddyRssBytes': int(caddy_svc.get('rssBytes') or 0),
+        'apiCpuPercent': float(api_svc.get('cpuPercent') or 0.0),
+        'crdtCpuPercent': float(crdt_svc.get('cpuPercent') or 0.0),
+        'caddyCpuPercent': float(caddy_svc.get('cpuPercent') or 0.0),
+        'apiFdCount': int(api_svc.get('fdCount') or 0),
+        'crdtFdCount': int(crdt_svc.get('fdCount') or 0),
+        'caddyFdCount': int(caddy_svc.get('fdCount') or 0),
+        'libraryDbBytes': int(storage.get('libraryDbBytes', 0)),
+        'libraryWalBytes': int(storage.get('libraryWalBytes', 0)),
+        'accountDbBytes': int(storage.get('accountDbBytes', 0)),
+        'accountWalBytes': int(storage.get('accountWalBytes', 0)),
+        'http1mTotal': int(recent_1m.get('total', 0)),
+        'http1m429': int(recent_1m.get('status429', 0)),
+        'http1m502': int(recent_1m.get('status502', 0)),
+        'http1m5xx': int(recent_1m.get('status5xx', 0)),
+        'sseActive': int(crdt_metrics.get('sseActive', 0)),
+        'sseMaxGlobal': int(crdt_metrics.get('sseMaxGlobal', 0)),
+        'sseRatio': float(crdt_metrics.get('sseRatio', 0.0)),
+        'dbWriteCount': int(crdt_metrics.get('dbWriteWindowCount', 0)),
+        'dbWriteSlowCount': int(crdt_metrics.get('dbWriteWindowSlowCount', 0)),
+        'dbWriteP95Ms': float(crdt_metrics.get('dbWriteWindowP95Ms', 0.0)),
+        'dbWriteMaxMs': float(crdt_metrics.get('dbWriteWindowMaxMs', 0.0)),
+    }
+
+
+def _merge_rollup_bucket(bucket, point):
+    n = int(bucket.get('_n', 1))
+    next_n = n + 1
+    merged = {'ts': bucket['ts'], '_n': next_n}
+    for key, val in point.items():
+        if key == 'ts':
+            continue
+        prev_val = bucket.get(key, 0)
+        if key in _ROLLUP_MAX_FIELDS:
+            cur_v = max(prev_val, val)
+        else:
+            cur_v = (prev_val * n + val) / float(next_n)
+        if key in _ROLLUP_INT_FIELDS:
+            merged[key] = int(round(cur_v))
+        else:
+            merged[key] = round(float(cur_v), 2)
+    return merged
+
+
+def update_metrics_history(existing, host_info, latest_snapshot, point, now):
+    """维护 24 小时 1 分钟原样序列（raw1m）与 7 天 5 分钟降采样序列（rollup5m）。"""
+    raw_list = existing.get('raw1m') if isinstance(existing, dict) else []
+    if not isinstance(raw_list, list):
+        raw_list = []
+    rollup_list = existing.get('rollup5m') if isinstance(existing, dict) else []
+    if not isinstance(rollup_list, list):
+        rollup_list = []
+
+    cutoff_24h = int(now) - 24 * 3600
+    raw_filtered = [
+        item for item in raw_list
+        if isinstance(item, dict) and int(item.get('ts', 0)) >= cutoff_24h
+    ]
+    raw_filtered.append(point)
+    if len(raw_filtered) > 1500:
+        raw_filtered = raw_filtered[-1500:]
+
+    cutoff_7d = int(now) - 7 * 86400
+    rollup_filtered = [
+        item for item in rollup_list
+        if isinstance(item, dict) and int(item.get('ts', 0)) >= cutoff_7d
+    ]
+    bucket_ts = (int(point['ts']) // 300) * 300
+    if rollup_filtered and int(rollup_filtered[-1].get('ts', 0)) == bucket_ts:
+        rollup_filtered[-1] = _merge_rollup_bucket(rollup_filtered[-1], point)
+    else:
+        rollup_filtered.append({**point, 'ts': bucket_ts, '_n': 1})
+    if len(rollup_filtered) > 2100:
+        rollup_filtered = rollup_filtered[-2100:]
+
+    return {
+        'version': 1,
+        'updatedAt': int(now),
+        'host': host_info,
+        'latest': latest_snapshot,
+        'raw1m': raw_filtered,
+        'rollup5m': rollup_filtered,
+    }
 def evaluate_health(caddy_log, crdt_metrics, services, storage, thresholds=None):
     """纯函数评估所有监控指标，便于独立单元测试。"""
     cfg = {**DEFAULT_THRESHOLDS, **(thresholds or {})}
@@ -509,8 +1145,10 @@ def main():
     parser.add_argument('--library-db', default='/var/lib/folinel-crdt/library.sqlite')
     parser.add_argument('--account-db', default='/var/lib/folinel/folinel.sqlite')
     parser.add_argument('--state-file', default='/var/lib/folinel-monitor/state.json')
+    parser.add_argument('--counters-file', default='/var/lib/folinel-monitor/counters.json')
     parser.add_argument('--alert-config', default='/var/lib/folinel/runtime-alert-config.json')
     parser.add_argument('--status-file', default='/var/lib/folinel/monitor-status.json')
+    parser.add_argument('--history-file', default='/var/lib/folinel/monitor-history.json')
     parser.add_argument('--webhook-url', default=os.environ.get('FOLINEL_ALERT_WEBHOOK_URL', ''))
     parser.add_argument('--cooldown-seconds', type=int, default=DEFAULT_THRESHOLDS['cooldown_seconds'])
     args = parser.parse_args()
@@ -523,10 +1161,35 @@ def main():
         for unit in ('caddy.service', 'folinel.service', 'folinel-crdt.service')
     }
     storage = inspect_storage(args.data_dir, args.library_db, args.account_db)
+    prev_counters = load_state(args.counters_file)
+    telemetry, next_counters = collect_system_telemetry(services, prev_counters, now)
+    try:
+        save_state(args.counters_file, next_counters)
+    except OSError:
+        pass
+
+    host_info = {
+        **telemetry['host'],
+        'diskTotalBytes': int(storage.get('diskTotalBytes', 0)),
+        'diskPath': str(storage.get('diskPath', '/')),
+    }
+
     level, alerts = evaluate_health(
         caddy_log, crdt_metrics, services, storage,
         thresholds={'window_seconds': args.window_seconds},
     )
+
+    services_summary = {
+        name: {
+            'activeState': info.get('activeState'),
+            'mainPid': int(info.get('mainPid') or 0),
+            'rssBytes': info.get('rssBytes'),
+            'cpuPercent': float(info.get('cpuPercent') or 0.0),
+            'threads': info.get('threads'),
+            'fdCount': info.get('fdCount'),
+        }
+        for name, info in services.items()
+    }
 
     report = {
         'event': 'folinel_health_check',
@@ -534,15 +1197,16 @@ def main():
         'level': level,
         'alerts': alerts,
         'metrics': {
+            'host': host_info,
+            'cpu': telemetry['cpu'],
+            'memory': telemetry['memory'],
+            'diskIo': telemetry['diskIo'],
+            'network': telemetry['network'],
+            'tcp': telemetry['tcp'],
+            'systemFd': telemetry['systemFd'],
             'caddyLog': caddy_log,
             'crdt': crdt_metrics,
-            'services': {
-                name: {
-                    'activeState': info.get('activeState'),
-                    'rssBytes': info.get('rssBytes'),
-                }
-                for name, info in services.items()
-            },
+            'services': services_summary,
             'storage': storage,
         },
     }
@@ -587,18 +1251,54 @@ def main():
             if has_runtime_channels:
                 report['notifications'] = []
 
+    alert_list_summary = [
+        {'level': a['level'], 'code': a['code'], 'message': a['message']}
+        for a in alerts
+    ]
     try:
         status_summary = {
             'time': report['time'],
             'level': report['level'],
-            'alerts': [
-                {'level': a['level'], 'code': a['code'], 'message': a['message']}
-                for a in alerts
-            ],
+            'alerts': alert_list_summary,
         }
         if notifications:
             status_summary['notifications'] = notifications
         alert_dispatch.write_shared_status(args.status_file, status_summary)
+    except OSError:
+        pass
+
+    try:
+        point = build_history_point(
+            now, telemetry, services, storage, caddy_log, crdt_metrics
+        )
+        latest_snapshot = {
+            'time': report['time'],
+            'level': report['level'],
+            'alerts': alert_list_summary,
+            'point': point,
+            'services': services_summary,
+            'storage': {
+                'diskTotalBytes': int(storage.get('diskTotalBytes', 0)),
+                'diskUsedBytes': int(storage.get('diskUsedBytes', 0)),
+                'diskFreeBytes': int(storage.get('diskFreeBytes', 0)),
+                'diskUsedPercent': float(storage.get('diskUsedPercent', 0.0)),
+                'inodeTotal': int(storage.get('inodeTotal', 0)),
+                'inodeUsed': int(storage.get('inodeUsed', 0)),
+                'inodeUsedPercent': float(storage.get('inodeUsedPercent', 0.0)),
+            },
+            'caddyWindow5m': {
+                'total': int(caddy_log.get('total', 0)),
+                'status429': int(caddy_log.get('status429', 0)),
+                'status502': int(caddy_log.get('status502', 0)),
+                'status503': int(caddy_log.get('status503', 0)),
+                'status5xx': int(caddy_log.get('status5xx', 0)),
+            },
+        }
+        existing_history = load_state(args.history_file)
+        next_history = update_metrics_history(
+            existing_history, host_info, latest_snapshot, point, now
+        )
+        alert_dispatch.write_shared_status(args.history_file, next_history)
     except OSError:
         pass
 

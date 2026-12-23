@@ -17,7 +17,7 @@ export const RUNTIME_BACKUP_CONFIG_FILE = 'runtime-backup-config.json';
 export const RUNTIME_BACKUP_TRIGGER_FILE = 'backup-trigger.json';
 export const RUNTIME_BACKUP_RUNS_FILE = 'backup-runs.json';
 export const RUNTIME_MONITOR_STATUS_FILE = 'monitor-status.json';
-
+export const RUNTIME_MONITOR_HISTORY_FILE = 'monitor-history.json';
 export function resolveOpsRuntimeDir(): string | null {
   const explicit = process.env.FOLINEL_OPS_RUNTIME_DIR?.trim();
   if (explicit) return explicit;

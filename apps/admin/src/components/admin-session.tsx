@@ -3,7 +3,7 @@ import {
   QueryClientProvider,
   useQuery,
 } from "@tanstack/react-query"
-import { useEffect, useState } from "react"
+import { lazy, Suspense, useEffect, useState } from "react"
 import {
   Users,
   Ticket,
@@ -16,6 +16,7 @@ import {
   Waypoints,
   Sparkles,
   ChartColumn,
+  Activity,
   BellRing,
   HardDriveDownload,
 } from "lucide-react"
@@ -35,9 +36,11 @@ import { AuditPage } from "./audit-page"
 import { SiteSettingsPage } from "./site-settings-page"
 import { ProviderSettingsPage } from "./provider-settings-page"
 import { AiUsagePage } from "./ai-usage-page"
+const MetricsPage = lazy(() =>
+  import("./metrics-page").then((mod) => ({ default: mod.MetricsPage }))
+)
 import { AlertSettingsPage } from "./alert-settings-page"
 import { BackupSettingsPage } from "./backup-settings-page"
-
 function SignOutButton() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -124,6 +127,7 @@ const pages = [
   { id: "users", label: "用户管理", icon: Users },
   { id: "codes", label: "兑换码", icon: Ticket },
   { id: "domains", label: "邮箱域名", icon: Globe2 },
+  { id: "metrics", label: "资源监控", icon: Activity },
   { id: "alerts", label: "运维告警", icon: BellRing },
   { id: "backups", label: "异地备份", icon: HardDriveDownload },
   { id: "audit", label: "操作审计", icon: ScrollText },
@@ -217,6 +221,14 @@ function Workspace({ profile }: { profile: AdminProfile }) {
               <CodesPage />
             ) : page === "domains" ? (
               <DomainsPage />
+            ) : page === "metrics" ? (
+              <Suspense
+                fallback={
+                  <QueryState pending error={null} retry={() => undefined} />
+                }
+              >
+                <MetricsPage />
+              </Suspense>
             ) : page === "alerts" ? (
               <AlertSettingsPage />
             ) : page === "backups" ? (
