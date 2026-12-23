@@ -71,7 +71,7 @@ describe('用户管理新增接口契约', () => {
       expect(
         await read(
           await call(
-            '/api/admin/v1/users/target/status?actorUserId=forged',
+            '/api/v1/admin/users/target/status?actorUserId=forged',
             'PATCH',
             {
               banned: true,
@@ -103,7 +103,7 @@ describe('用户管理新增接口契约', () => {
       });
     expect(
       await read(
-        await call('/api/admin/v1/users/target/status', 'PATCH', {
+        await call('/api/v1/admin/users/target/status', 'PATCH', {
           banned: false,
           reason: '不能附改理由',
           password: 'ignored',
@@ -133,7 +133,7 @@ describe('用户管理新增接口契约', () => {
       });
       expect(
         await read(
-          await call('/api/admin/v1/users/target/status', 'PATCH', {
+          await call('/api/v1/admin/users/target/status', 'PATCH', {
             banned: true,
             reason: '测试原因',
           }),
@@ -149,7 +149,7 @@ describe('用户管理新增接口契约', () => {
     );
     expect(
       await read(
-        await call('/api/admin/v1/users/target/status', 'PATCH', {
+        await call('/api/v1/admin/users/target/status', 'PATCH', {
           banned: true,
           reason: '测试原因',
         }),
@@ -174,7 +174,7 @@ describe('用户管理新增接口契约', () => {
     const change = vi.spyOn(statusService, 'changeAdminUserStatus');
     expect(
       await read(
-        await call('/api/admin/v1/users/target/status', 'PATCH', body),
+        await call('/api/v1/admin/users/target/status', 'PATCH', body),
         422,
       ),
     ).toMatchObject({ error: { code: 'INVALID_REQUEST' } });
@@ -186,7 +186,7 @@ describe('用户管理新增接口契约', () => {
     expect(
       await read(
         await app.handle(
-          new Request('http://localhost/api/admin/v1/users/target/status', {
+          new Request('http://localhost/api/v1/admin/users/target/status', {
             method: 'PATCH',
             headers: { ...bearer, 'content-type': 'application/json' },
             body: '{broken',
@@ -197,7 +197,7 @@ describe('用户管理新增接口契约', () => {
     ).toMatchObject({ error: { code: 'INVALID_JSON' } });
     expect(
       (
-        await call(`/api/admin/v1/users/${'x'.repeat(129)}/status`, 'PATCH', {
+        await call(`/api/v1/admin/users/${'x'.repeat(129)}/status`, 'PATCH', {
           banned: false,
         })
       ).status,
@@ -212,7 +212,7 @@ describe('用户管理新增接口契约', () => {
       expect(
         (
           await call(
-            '/api/admin/v1/users/target/status',
+            '/api/v1/admin/users/target/status',
             'PATCH',
             { banned: false },
             headers,
@@ -227,7 +227,7 @@ describe('用户管理新增接口契约', () => {
     const change = vi.spyOn(statusService, 'changeAdminUserStatus');
     expect(
       (
-        await call('/api/admin/v1/users/target/status', 'PATCH', {
+        await call('/api/v1/admin/users/target/status', 'PATCH', {
           banned: false,
         })
       ).status,
@@ -237,17 +237,17 @@ describe('用户管理新增接口契约', () => {
     mockActor('admin');
     expect(
       (
-        await call('/api/admin/v1/users/target/role', 'PATCH', {
+        await call('/api/v1/admin/users/target/role', 'PATCH', {
           role: 'admin',
         })
       ).status,
     ).toBe(403);
-    expect((await call('/api/admin/v1/blocked-email-domains')).status).toBe(
+    expect((await call('/api/v1/admin/blocked-email-domains')).status).toBe(
       403,
     );
     expect(
       (
-        await call('/api/admin/v1/blocked-email-domains', 'POST', {
+        await call('/api/v1/admin/blocked-email-domains', 'POST', {
           domain: 'example.com',
         })
       ).status,
@@ -261,7 +261,7 @@ describe('用户管理新增接口契约', () => {
       data: extra,
     });
     const response = await call(
-      '/api/admin/v1/users/target?userId=forged&role=super_admin',
+      '/api/v1/admin/users/target?userId=forged&role=super_admin',
     );
     expect(await read(response)).toEqual({ data: detail });
     expect(get).toHaveBeenCalledExactlyOnceWith({
@@ -283,7 +283,7 @@ describe('用户管理新增接口契约', () => {
         status: outcome,
       });
       expect(
-        await read(await call('/api/admin/v1/users/target'), status),
+        await read(await call('/api/v1/admin/users/target'), status),
       ).toMatchObject({ error: { code } });
     },
   );
@@ -292,7 +292,7 @@ describe('用户管理新增接口契约', () => {
     async (method) => {
       mockActor();
       const get = vi.spyOn(usersService, 'getAdminUser');
-      expect((await call('/api/admin/v1/users/target', method)).status).toBe(
+      expect((await call('/api/v1/admin/users/target', method)).status).toBe(
         404,
       );
       expect(get).not.toHaveBeenCalled();
@@ -307,7 +307,7 @@ describe('用户管理新增接口契约', () => {
     expect(
       (
         await call(
-          '/api/admin/v1/users?role=user&emailVerified=false&banned=true&createdFrom=2026-01-01T00:00:00Z&createdTo=2026-12-31T00:00:00Z&keyword=alice&actorUserId=forged&filterField=password',
+          '/api/v1/admin/users?role=user&emailVerified=false&banned=true&createdFrom=2026-01-01T00:00:00Z&createdTo=2026-12-31T00:00:00Z&keyword=alice&actorUserId=forged&filterField=password',
         )
       ).status,
     ).toBe(200);

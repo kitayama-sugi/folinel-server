@@ -1,6 +1,6 @@
 import { APIError } from 'better-auth/api';
 import { eq, sql } from 'drizzle-orm';
-import { RateLimiterMemory, RateLimiterRes } from 'rate-limiter-flexible';
+import { RateLimiterMemory } from 'rate-limiter-flexible';
 import { z } from 'zod';
 import type { SqliteTransaction } from '../db/sqlite/client';
 import type { Database } from '../db/sqlite/runtime';
@@ -8,6 +8,7 @@ import { db } from '../db/sqlite/runtime';
 import { auditEvent, user } from '../db/sqlite/schema';
 import { collectEmailChangeCode } from '../email/email-change-delivery';
 import { sendEmailChangeCode } from '../email/smtp';
+import { tryConsumeRateLimit } from '../libs/rate-limit';
 import { createTransactionAuth } from './config';
 import {
   assertEmailChangeSession,
@@ -112,16 +113,12 @@ export async function requestEmailChange(
           const current = await scoped.api.getSession(sessionInput);
           assertEmailChangeSession(current, actor.id);
 
-          try {
-            await emailChangeRequestLimiter.consume(actor.id);
-          } catch (error) {
-            if (error instanceof RateLimiterRes) {
-              throw new RequestRejected(
-                'limited',
-                Math.max(1, Math.ceil(error.msBeforeNext / 1_000)),
-              );
-            }
-            throw error;
+          const retryAfter = await tryConsumeRateLimit(
+            emailChangeRequestLimiter,
+            actor.id,
+          );
+          if (retryAfter !== null) {
+            throw new RequestRejected('limited', retryAfter);
           }
           const context = await scoped.$context;
           const identifier = `email-change-request:${actor.id}`;

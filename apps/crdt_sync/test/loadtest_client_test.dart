@@ -6,9 +6,10 @@ import 'dart:math';
 import 'package:crdt_lf/crdt_lf.dart';
 import 'package:crdt_sync/crdt_sync.dart';
 import 'package:crdt_sync/src/database.dart';
-import 'package:crdt_sync/src/loadtest_client.dart';
 import 'package:folinel_crdt/folinel_crdt.dart';
 import 'package:test/test.dart';
+
+import '../tool/loadtest_client.dart';
 
 void main() {
   test('只重试明确的 TLS 建连中断，证书失败不能重试或绕过校验', () {

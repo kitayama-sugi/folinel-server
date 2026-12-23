@@ -1,11 +1,13 @@
 import { eq } from 'drizzle-orm';
 import { RateLimiterMemory } from 'rate-limiter-flexible';
-import type { ManagementInput } from '../../auth/management-policy';
+import {
+  type ManagementInput,
+  requireSuperAdminPermission,
+} from '../../auth/management-policy';
 import { db } from '../../db/sqlite/runtime';
 import { aiProvider, aiSettings, auditEvent } from '../../db/sqlite/schema';
 import { providerKeys } from '../../libs/provider-keys';
 import { consumeMembershipLimit } from '../memberships/access';
-import { authorize } from './access';
 import { canonicalUrl, type ProviderDraft, ProviderError } from './model';
 import { probeStream } from './upstream';
 
@@ -21,18 +23,12 @@ const testLimit = new RateLimiterMemory({
 
 export function manageProviders(actor: ManagementInput, draft?: ProviderDraft) {
   return db.transaction(async (tx) => {
-    await authorize(tx, actor, draft ? 'publish' : 'read');
+    await requireSuperAdminPermission(tx, actor, {
+      aiProvider: [draft ? 'publish' : 'read'],
+    });
     const [stored] = await tx.select().from(aiSettings);
     let revision = stored?.revision ?? 0;
     const limits = {
-      inputRate:
-        draft?.inputRate === undefined
-          ? (stored?.inputRate ?? null)
-          : draft.inputRate,
-      outputRate:
-        draft?.outputRate === undefined
-          ? (stored?.outputRate ?? null)
-          : draft.outputRate,
       maxInput: draft?.maxInput ?? stored?.maxInput ?? 50000,
       maxOutput: draft?.maxOutput ?? stored?.maxOutput ?? 8000,
       concurrency: draft?.concurrency ?? stored?.concurrency ?? 2,
@@ -135,7 +131,7 @@ export async function testProvider(
   signal: AbortSignal,
 ) {
   const { provider, revision } = await db.transaction(async (tx) => {
-    await authorize(tx, actor, 'test');
+    await requireSuperAdminPermission(tx, actor, { aiProvider: ['test'] });
     const [row] = await tx
       .select()
       .from(aiProvider)

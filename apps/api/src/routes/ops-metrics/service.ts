@@ -1,13 +1,13 @@
 import {
   AccessRejected,
   type ManagementInput,
+  requireSuperAdminPermission,
 } from '../../auth/management-policy';
 import { db } from '../../db/sqlite/runtime';
 import {
   RUNTIME_MONITOR_HISTORY_FILE,
   readRuntimeJson,
 } from '../../libs/ops-runtime';
-import { requireMetricsAdmin } from './access';
 import type {
   MetricsRange,
   MonitorHostInfo,
@@ -195,7 +195,7 @@ export async function readOpsMetrics(
 ): Promise<OpsMetricsOutput | 'unauthorized' | 'forbidden'> {
   try {
     await db.transaction(async (tx) => {
-      await requireMetricsAdmin(tx, actor);
+      await requireSuperAdminPermission(tx, actor, { opsMetrics: ['read'] });
     });
   } catch (error) {
     if (error instanceof AccessRejected) return error.status;

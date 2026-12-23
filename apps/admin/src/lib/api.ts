@@ -21,7 +21,7 @@ export async function api<T>(
   let response: Response
   try {
     const timeout = AbortSignal.timeout(options.timeoutMs ?? 15_000)
-    response = await fetch(`/api/admin/v1${path}`, {
+    response = await fetch(`/api/v1/admin${path}`, {
       method: options.method ?? "GET",
       credentials: "omit",
       cache: "no-store",

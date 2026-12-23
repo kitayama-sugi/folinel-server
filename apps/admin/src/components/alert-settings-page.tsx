@@ -378,7 +378,7 @@ export function AlertSettingsPage() {
             </div>
           ) : (
             <p className="text-muted-foreground">
-              尚未检测到主机定时巡检脚本（<code>folinel-monitor.timer</code>
+              尚未检测到主机定时巡检脚本（<code>lateron-monitor.timer</code>
               ）写入状态文件。服务部署并启动定时器后，每 5 分钟会自动刷新一次。
             </p>
           )}

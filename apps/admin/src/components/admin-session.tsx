@@ -36,6 +36,8 @@ import { AuditPage } from "./audit-page"
 import { SiteSettingsPage } from "./site-settings-page"
 import { ProviderSettingsPage } from "./provider-settings-page"
 import { AiUsagePage } from "./ai-usage-page"
+import { AiPromptsPage } from "./ai-prompts-page"
+import { AiWalletPage } from "./ai-wallet-page"
 const MetricsPage = lazy(() =>
   import("./metrics-page").then((mod) => ({ default: mod.MetricsPage }))
 )
@@ -123,6 +125,8 @@ const pages = [
   { id: "site", label: "官网配置", icon: PanelsTopLeft },
   { id: "ai", label: "AI 生成服务", icon: Sparkles },
   { id: "ai-usage", label: "AI 用量与成本", icon: ChartColumn },
+  { id: "ai-prompts", label: "AI 任务提示词", icon: Sparkles },
+  { id: "ai-wallet", label: "AI 点数钱包", icon: Ticket },
   { id: "vectors", label: "向量服务", icon: Waypoints },
   { id: "users", label: "用户管理", icon: Users },
   { id: "codes", label: "兑换码", icon: Ticket },
@@ -215,6 +219,10 @@ function Workspace({ profile }: { profile: AdminProfile }) {
               <ProviderSettingsPage key={page} ai={page === "ai"} />
             ) : page === "ai-usage" ? (
               <AiUsagePage />
+            ) : page === "ai-prompts" ? (
+              <AiPromptsPage />
+            ) : page === "ai-wallet" ? (
+              <AiWalletPage />
             ) : page === "users" ? (
               <UsersPage profile={profile} />
             ) : page === "codes" ? (

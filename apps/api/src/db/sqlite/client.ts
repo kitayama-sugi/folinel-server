@@ -47,3 +47,33 @@ export async function openSqliteDatabase(path: string) {
     throw new Error('SQLite 初始化连接设置失败。');
   }
 }
+
+// 仅用于 WAL 并发只读查询（如向量相似度扫描），通过 query_only 防止意外写入。
+export async function openSqliteReadDatabase(path: string) {
+  requireSqlitePath(path);
+  try {
+    if (!lstatSync(path).isFile()) throw new Error();
+  } catch {
+    throw new Error('SQLite 文件必须是已存在的普通文件。');
+  }
+  let client: Client | undefined;
+  try {
+    client = createClient({
+      url: pathToFileURL(path).href,
+      intMode: 'number',
+      // 单连接确保 query_only / busy_timeout 对该句柄所有查询确定性生效；并发由 store 只读池提供。
+      concurrency: 1,
+      timeout: 5000,
+    });
+    await client.execute('PRAGMA query_only = ON');
+    await client.execute('PRAGMA busy_timeout = 1000');
+    return {
+      client,
+      db: drizzle({ client, schema }),
+      close: () => client?.close(),
+    };
+  } catch {
+    client?.close();
+    throw new Error('SQLite 只读连接初始化失败。');
+  }
+}

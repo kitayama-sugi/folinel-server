@@ -206,7 +206,7 @@ describe('SQLite 单实例事务队列与恢复', () => {
     await result;
     expect(callback).not.toHaveBeenCalled();
   });
-  it('业务异常保留，已写数据回滚且只执行一次，后续任务重开连接', async () => {
+  it('业务异常保留，已写数据回滚且只执行一次，正常回滚后复用连接不重开', async () => {
     const opened = vi.spyOn(clients, 'openSqliteDatabase');
     const store = await open();
     const reason = new Error('业务拒绝');
@@ -219,9 +219,10 @@ describe('SQLite 单实例事务队列与恢复', () => {
       await store.transaction(async (tx) => tx.select().from(user)),
     ).toEqual([]);
     expect(callback).toHaveBeenCalledOnce();
-    expect(opened).toHaveBeenCalledTimes(2);
+    expect(opened).toHaveBeenCalledOnce();
   });
-  it('SQL 失败被脱敏，失败事务与后续任务互不污染', async () => {
+  it('SQL 失败被脱敏，失败事务重开连接且与后续任务互不污染', async () => {
+    const opened = vi.spyOn(clients, 'openSqliteDatabase');
     const store = await open();
     const callback = vi.fn(async (tx: clients.SqliteTransaction) => {
       await tx.insert(user).values(row('private-sql-value'));
@@ -242,6 +243,7 @@ describe('SQLite 单实例事务队列与恢复', () => {
       await store.transaction(async (tx) => tx.select().from(user)),
     ).toEqual([]);
     expect(callback).toHaveBeenCalledOnce();
+    expect(opened).toHaveBeenCalledTimes(2);
   });
   it('COMMIT 失败完整回滚，重开连接后外键和同步设置仍有效', async () => {
     const external = await inspect();
@@ -297,10 +299,10 @@ describe('SQLite 单实例事务队列与恢复', () => {
   it('恢复时文件缺失不自动创建，回调不执行；文件恢复后新请求可以重开', async () => {
     const store = await open();
     await expect(
-      store.transaction(async () => {
-        throw new Error('故障');
+      store.transaction(async (tx) => {
+        await tx.run(sql`select * from missing_table_for_retire`);
       }),
-    ).rejects.toThrow('故障');
+    ).rejects.toMatchObject({ code: 'SQLITE_TRANSACTION_FAILED' });
     const saved = join(directory, 'saved.sqlite');
     renameSync(path, saved);
     const callback = vi.fn(async () => 9);
@@ -432,10 +434,10 @@ describe('SQLite 单实例事务队列与恢复', () => {
     vi.spyOn(raw, 'close').mockImplementationOnce(() => {
       throw new Error('private close failure');
     });
-    const first = store.transaction(async () => {
+    const first = store.transaction(async (tx) => {
       started.release();
       await release.promise;
-      throw new Error('业务失败');
+      await tx.run(sql`select * from missing_table_for_retire`);
     });
     const rejected = expect(first).rejects.toMatchObject({
       code: 'SQLITE_UNAVAILABLE',

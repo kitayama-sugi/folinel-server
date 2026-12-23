@@ -55,7 +55,7 @@ export const adminMembershipRoutes = new Elysia({ name: 'admin-memberships' })
       },
       detail: {
         operationId: 'getAdminUserMemberships',
-        summary: 'GET /api/admin/v1/users/{userId}/memberships',
+        summary: 'GET /api/v1/admin/users/{userId}/memberships',
         tags: ['管理', '会员'],
         security: [{ bearerAuth: [] }],
         description:

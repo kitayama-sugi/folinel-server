@@ -1,8 +1,9 @@
-import { RateLimiterMemory, RateLimiterRes } from 'rate-limiter-flexible';
+import { RateLimiterMemory } from 'rate-limiter-flexible';
 import { z } from 'zod';
 import type { SqliteTransaction } from '../db/sqlite/client';
 import { trackEmailDelivery } from '../email/delivery-context';
 import { sendRegistrationCode } from '../email/smtp';
+import { tryConsumeRateLimit } from '../libs/rate-limit';
 import { EMAIL_OTP_ALLOWED_ATTEMPTS } from './options';
 import {
   inspectOtpFailure,
@@ -111,15 +112,9 @@ async function checkDomain(transaction: RegistrationTransaction) {
     throw new RegistrationRejected('blocked');
 }
 async function consume(limiter: RateLimiterMemory, email: string) {
-  try {
-    await limiter.consume(email);
-  } catch (error) {
-    if (error instanceof RateLimiterRes)
-      throw new RegistrationRejected(
-        'limited',
-        Math.max(1, Math.ceil(error.msBeforeNext / 1000)),
-      );
-    throw error;
+  const retryAfter = await tryConsumeRateLimit(limiter, email);
+  if (retryAfter !== null) {
+    throw new RegistrationRejected('limited', retryAfter);
   }
 }
 function rejected(error: unknown): RegistrationFailure {

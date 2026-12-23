@@ -1,8 +1,7 @@
 import { inArray, lte } from 'drizzle-orm';
 import type { Database } from '../db/sqlite/runtime';
 import { deviceCode, session, verification } from '../db/sqlite/schema';
-import { releaseExpiredChats } from '../routes/ai-points/service';
-import { releaseExpiredVectors } from '../routes/vectors/billing';
+import { releaseExpiredWalletRequests } from '../routes/ai-wallet/service';
 
 export async function cleanExpiredAuthentication(
   database: Database,
@@ -42,8 +41,7 @@ export class StorageMaintenance {
 
   async runOnce(now = new Date()) {
     await cleanExpiredAuthentication(this.database, now);
-    await releaseExpiredVectors(this.database, now);
-    await releaseExpiredChats(this.database, now);
+    await releaseExpiredWalletRequests(this.database, now);
   }
 
   start() {

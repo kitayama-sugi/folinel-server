@@ -30,7 +30,7 @@ export const auditRoutes = new Elysia({ name: 'audit-events' })
       response: { 200: auditPageModel, ...auditErrors },
       detail: {
         operationId: 'listAuditEvents',
-        summary: 'GET /api/admin/v1/audit-events',
+        summary: 'GET /api/v1/admin/audit-events',
         description:
           '仅超级管理员使用原有效、已绑定 Bearer 查询已有审计；事务内重新验证当前主体和权限，不刷新会话或新增查询审计。操作类型、操作者 ID 和含边界时间范围同时精确筛选；createdFrom／createdTo 带时区且最多毫秒精度。按时间／ID 倒序游标分页，默认 20、最多 100，保留微秒，无 total；末页 nextCursor=null，翻页保持筛选，新事件从第一页刷新，不保证跨页历史快照。固定六字段，结果只代表已记录事件；不提供修改、删除或导出，不宣称防篡改归档。',
         tags: ['管理'],

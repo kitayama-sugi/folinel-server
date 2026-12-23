@@ -85,7 +85,7 @@ describe('会员与兑换码HTTP契约', () => {
         .spyOn(members, 'getAdminUserMemberships')
         .mockResolvedValue({ status: 'ok', data: profile });
       await read(
-        await call('/api/admin/v1/users/target/memberships?actorUserId=forged'),
+        await call('/api/v1/admin/users/target/memberships?actorUserId=forged'),
       );
       expect(service).toHaveBeenCalledExactlyOnceWith({
         actorUserId: 'actor',
@@ -123,7 +123,7 @@ describe('会员与兑换码HTTP契约', () => {
       status: 'ok',
       data: { batchId: id, codes: [{ id, code: secret }] },
     });
-    const response = await call('/api/admin/v1/redemption-codes', 'POST', {
+    const response = await call('/api/v1/admin/redemption-codes', 'POST', {
       plan: 'pro',
       durationDays: 30,
       count: 2,
@@ -145,7 +145,7 @@ describe('会员与兑换码HTTP契约', () => {
     });
     await read(
       await call(
-        `/api/admin/v1/redemption-codes?limit=7&offset=4&plan=pro&status=available&batchId=${id}&sort=codeHash`,
+        `/api/v1/admin/redemption-codes?limit=7&offset=4&plan=pro&status=available&batchId=${id}&sort=codeHash`,
       ),
     );
     expect(service).toHaveBeenCalledExactlyOnceWith({
@@ -164,14 +164,14 @@ describe('会员与兑换码HTTP契约', () => {
       status: 'ok',
       data: { codes: [], total: 0, limit: 20, offset: 0 },
     });
-    await read(await call('/api/admin/v1/redemption-codes'));
+    await read(await call('/api/v1/admin/redemption-codes'));
     expect(listing.mock.calls[0]?.[0].limit).toBe(20);
     expect(listing.mock.calls[0]?.[0].offset).toBe(0);
     const stop = vi
       .spyOn(codes, 'disableRedemptionCode')
       .mockResolvedValue({ status: 'ok', data: { id, disabled: true } });
     await read(
-      await call(`/api/admin/v1/redemption-codes/${id}/status`, 'PATCH', {
+      await call(`/api/v1/admin/redemption-codes/${id}/status`, 'PATCH', {
         disabled: true,
         reason: '明确原因',
       }),
@@ -185,7 +185,7 @@ describe('会员与兑换码HTTP契约', () => {
     });
     expect(
       (
-        await call(`/api/admin/v1/redemption-codes/${id}/status`, 'PATCH', {
+        await call(`/api/v1/admin/redemption-codes/${id}/status`, 'PATCH', {
           disabled: false,
           reason: '恢复',
         })
@@ -196,14 +196,14 @@ describe('会员与兑换码HTTP契约', () => {
   const adminPaths = [
     {
       method: 'POST',
-      path: '/api/admin/v1/redemption-codes',
+      path: '/api/v1/admin/redemption-codes',
       body: { plan: 'pro', durationDays: 30 },
     },
-    { method: 'GET', path: '/api/admin/v1/redemption-codes' },
-    { method: 'GET', path: `/api/admin/v1/redemption-codes/${id}` },
+    { method: 'GET', path: '/api/v1/admin/redemption-codes' },
+    { method: 'GET', path: `/api/v1/admin/redemption-codes/${id}` },
     {
       method: 'PATCH',
-      path: `/api/admin/v1/redemption-codes/${id}/status`,
+      path: `/api/v1/admin/redemption-codes/${id}/status`,
       body: { disabled: true, reason: '测试停用' },
     },
   ];
@@ -219,7 +219,7 @@ describe('会员与兑换码HTTP契约', () => {
   );
   it.each([
     ...adminPaths,
-    { method: 'GET', path: '/api/admin/v1/users/target/memberships' },
+    { method: 'GET', path: '/api/v1/admin/users/target/memberships' },
   ])(
     '匿名$method $path仍被整个管理权限边界拒绝',
     async ({ method, path, body }) => {
@@ -248,7 +248,7 @@ describe('会员与兑换码HTTP契约', () => {
     actor();
     const service = vi.spyOn(codes, 'createRedemptionCodes');
     expect(
-      (await call('/api/admin/v1/redemption-codes', 'POST', body)).status,
+      (await call('/api/v1/admin/redemption-codes', 'POST', body)).status,
     ).toBe(422);
     expect(service).not.toHaveBeenCalled();
   });
@@ -268,7 +268,7 @@ describe('会员与兑换码HTTP契约', () => {
       .spyOn(codes, 'listRedemptionCodes')
       .mockResolvedValue({ status: 'invalid' });
     expect(
-      await read(await call(`/api/admin/v1/redemption-codes?${query}`), 422),
+      await read(await call(`/api/v1/admin/redemption-codes?${query}`), 422),
     ).toMatchObject({ error: { code: 'INVALID_REQUEST' } });
     expect(service).not.toHaveBeenCalled();
   });
@@ -347,9 +347,9 @@ describe('会员与兑换码HTTP契约', () => {
   it.each([
     { method: 'PATCH', path: '/api/v1/account/memberships' },
     { method: 'DELETE', path: '/api/v1/account/memberships' },
-    { method: 'POST', path: '/api/admin/v1/users/target/memberships' },
-    { method: 'DELETE', path: '/api/admin/v1/redemption-codes' },
-    { method: 'DELETE', path: `/api/admin/v1/redemption-codes/${id}` },
+    { method: 'POST', path: '/api/v1/admin/users/target/memberships' },
+    { method: 'DELETE', path: '/api/v1/admin/redemption-codes' },
+    { method: 'DELETE', path: `/api/v1/admin/redemption-codes/${id}` },
     { method: 'POST', path: '/api/auth/subscription/upgrade' },
     { method: 'POST', path: '/api/auth/redemption-codes/redeem' },
     { method: 'POST', path: '/api/v1/account/points' },

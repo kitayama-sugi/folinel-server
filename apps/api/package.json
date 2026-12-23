@@ -12,8 +12,6 @@
     "api:generate": "bun scripts/generate-openapi.ts",
     "db:generate": "drizzle-kit generate --config=drizzle.sqlite.config.ts",
     "admin:init": "bun scripts/init-super-admin.ts",
-    "db:sqlite:generate": "drizzle-kit generate --config=drizzle.sqlite.config.ts",
-    "db:sqlite:init": "bun scripts/init-sqlite.ts",
     "db:migrate": "bun scripts/upgrade-sqlite.ts",
     "db:init": "bun scripts/init-sqlite.ts",
     "dev:demo": "bun scripts/dev-demo.ts"

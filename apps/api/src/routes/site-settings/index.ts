@@ -26,7 +26,7 @@ const adminResponses = {
 };
 const adminDetail = { tags: ['管理'], security: [{ bearerAuth: [] }] };
 const publicDetail = { tags: ['基础'], security: [] };
-const path = '/api/admin/v1/site-settings';
+const path = '/api/v1/admin/site-settings';
 
 export function siteSettingsRoutes() {
   // 单实例只缓存已提交的公开配置，合并首次访问，避免匿名流量占满账号事务队列。

@@ -37,7 +37,7 @@ flock -n 9 || fail '另一次部署正在运行。'
 release=${FOLINEL_RELEASE_DIR:-$base/releases/$(date -u +%Y%m%d%H%M%S)-crdt-$$}
 if [[ -z ${FOLINEL_RELEASE_DIR:-} ]]; then bash "$repo/deploy/build-release.sh" "$release"; fi
 [[ -f $release/.folinel-managed-release && -x $release/bun && -x $release/apps/crdt_sync/bundle/bin/crdt_sync && -s $release/apps/admin/dist/index.html ]] || fail '发布产物不完整，未停服。'
-[[ -f $release/apps/api/src/index.ts && -s $release/deploy/folinel.service && -s $release/deploy/folinel-crdt.service ]] || fail '缺少 API 或服务配置，未停服。'
+[[ -f $release/apps/api/src/index.ts && -s $release/deploy/lateron.service && -s $release/deploy/lateron-crdt.service ]] || fail '缺少 API 或服务配置，未停服。'
 run_api() { runuser -u folinel -- env -i HOME="$data" PATH=/usr/bin:/bin NODE_ENV=production "$release/bun" --env-file="$config" "$@"; }
 run_crdt() { runuser -u folinel -- env -i HOME="$content" PATH=/usr/bin:/bin CRDT_DATABASE_PATH="$library" "$release/apps/crdt_sync/bundle/bin/crdt_sync" "$@"; }
 cd "$release/apps/api"
@@ -54,13 +54,13 @@ if [[ $mode == existing ]]; then
   state=$(check_existing) || fail '账号库或内容库预检失败，未停服。'
   [[ $state == pending || $state == current ]] || fail '无法确认数据库版本，未停服。'
   if [[ $state == current && -L $base/current && -f $previous/.folinel-managed-release ]] &&
-      systemctl is-active --quiet folinel.service && systemctl is-active --quiet folinel-crdt.service; then
-    cp "$units/folinel.service" "$units/folinel-crdt.service" "$saved/"
+      systemctl is-active --quiet lateron.service && systemctl is-active --quiet lateron-crdt.service; then
+    cp "$units/lateron.service" "$units/lateron-crdt.service" "$saved/"
     rollback=yes
   fi
 fi
 stopping=yes
-for unit in folinel-crdt.service folinel-turso.service folinel.service; do
+for unit in lateron-crdt.service lateron.service; do
   if systemctl cat "$unit" >/dev/null 2>&1; then systemctl stop "$unit"; fi
 done
 if [[ $mode == reset ]]; then
@@ -77,10 +77,15 @@ else
   run_crdt init
 fi
 ln -sfnT "$release" "$base/current"
-install -m 0644 "$release/deploy/folinel.service" "$release/deploy/folinel-crdt.service" "$units/"
-systemctl disable folinel-turso.service 2>/dev/null || true
+install -m 0644 "$release/deploy/lateron.service" "$release/deploy/lateron-crdt.service" "$units/"
+# 若已安装运维监控/备份/清理 unit，随主发布同步刷新，防止与当前 release 版本漂移。
+for ops_unit in lateron-maintenance.service lateron-maintenance.timer lateron-monitor.service lateron-monitor.timer lateron-backup.service lateron-backup.timer lateron-backup-trigger.path; do
+  if [[ -f $units/$ops_unit && -f $release/deploy/$ops_unit ]]; then
+    install -m 0644 "$release/deploy/$ops_unit" "$units/"
+  fi
+done
 systemctl daemon-reload
-systemctl enable --now folinel.service folinel-crdt.service
+systemctl enable --now lateron.service lateron-crdt.service
 wait_healthy || fail '双服务健康检查失败。'
 stopping=no
 echo 'Folinel API 与 CRDT 已启动；请发布同版本 Caddy 配置和 Flutter 客户端。'

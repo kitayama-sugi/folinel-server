@@ -2,11 +2,38 @@ import { useQuery } from "@tanstack/react-query"
 import { RefreshCw } from "lucide-react"
 import { useState, type FormEvent } from "react"
 import type { UsageReport } from "../../../api/src/routes/ai-providers/model"
-import { api } from "@/lib/api"
+import type { VectorUsageReport } from "../../../api/src/routes/vectors/model"
+import { ApiError, api } from "@/lib/api"
 import { Badge, Field, Modal, PageHeading, QueryState } from "./admin-ui"
 import { Button } from "./ui/button"
 
-type Station = UsageReport["providers"][number]
+type BillTarget = {
+  endpoint: "/ai-usage/cost" | "/vector-usage/cost"
+  row: {
+    month: string
+    providerId: string
+    revision: number
+    name: string
+    costFen: number | null
+  }
+}
+type WalletUsage = {
+  month: string
+  unitScale: 500
+  categories: {
+    category: string
+    requests: number
+    settled: number
+    released: number
+    reserved: number
+    chargedUnits: number
+  }[]
+}
+const categories: Record<string, string> = {
+  generation: "官方生成",
+  embedding_index: "向量索引",
+  embedding_query: "向量检索",
+}
 const number = (value: number) =>
   value.toLocaleString("zh-CN", { maximumFractionDigits: 3 })
 const money = (fen: number) => `¥${(fen / 100).toFixed(2)}`
@@ -14,19 +41,21 @@ const average = (ms: number, count: number) =>
   count ? `${number(Math.round(ms / count))} ms` : "—"
 
 function Bill({
-  row,
+  target,
   close,
   reload,
 }: {
-  row: Station
+  target: BillTarget
   close: () => void
   reload: () => void
 }) {
+  const { endpoint, row } = target
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  const [mustReload, setMustReload] = useState(false)
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (busy) return
+    if (busy || mustReload) return
     const value = String(
       new FormData(event.currentTarget).get("amount") ?? ""
     ).trim()
@@ -37,7 +66,7 @@ function Bill({
     setBusy(true)
     const { month, providerId, revision } = row
     try {
-      await api("/ai-usage/cost", {
+      await api(endpoint, {
         method: "PUT",
         body: {
           month,
@@ -50,7 +79,20 @@ function Bill({
       reload()
     } catch (e) {
       setBusy(false)
-      setError(e instanceof Error ? e.message : "保存失败，请刷新后重试。")
+      if (
+        e instanceof ApiError &&
+        (e.status === 409 || e.status === 0 || e.status >= 500)
+      ) {
+        setMustReload(true)
+        reload()
+        setError(
+          e.status === 409
+            ? "账单已被更新，请关闭后核对最新金额，再重新编辑。"
+            : "保存结果尚未确认，请关闭后核对最新账单，再决定是否重试。"
+        )
+      } else {
+        setError(e instanceof Error ? e.message : "保存失败，请刷新后重试。")
+      }
     }
   }
   return (
@@ -70,6 +112,7 @@ function Bill({
               defaultValue={
                 row.costFen === null ? "" : (row.costFen / 100).toFixed(2)
               }
+              disabled={mustReload}
             />
           </Field>
           {error && (
@@ -79,9 +122,11 @@ function Bill({
           )}
           <div className="modal-footer">
             <Button type="button" variant="outline" onClick={close}>
-              取消
+              {mustReload ? "关闭" : "取消"}
             </Button>
-            <Button type="submit">保存账单</Button>
+            <Button type="submit" disabled={mustReload}>
+              保存账单
+            </Button>
           </div>
         </fieldset>
       </form>
@@ -89,34 +134,65 @@ function Bill({
   )
 }
 
-function Summary({ report }: { report: UsageReport }) {
-  const { daily, providers, users } = report
-  const total = (key: Exclude<keyof UsageReport["daily"][number], "day">) =>
-    daily.reduce((sum, row) => sum + row[key], 0)
-  const points = total("chargedUnits") / 1000
+function Summary({
+  report,
+  vectorReport,
+  wallet,
+}: {
+  report: UsageReport
+  vectorReport?: VectorUsageReport
+  wallet?: WalletUsage
+}) {
+  const { providers } = report
+  const points =
+    wallet &&
+    (wallet.categories.find((row) => row.category === "generation")
+      ?.chargedUnits ?? 0) / wallet.unitScale
   const cost = providers.reduce((sum, row) => sum + (row.costFen ?? 0), 0)
   const missing = providers.filter((row) => row.costFen === null).length
   const verified = providers.length > 0 && !missing
+
+  const vectorProviders = vectorReport?.providers ?? []
+  const vectorPoints =
+    wallet &&
+    wallet.categories
+      .filter(
+        (row) =>
+          row.category === "embedding_index" ||
+          row.category === "embedding_query"
+      )
+      .reduce((sum, row) => sum + row.chargedUnits, 0) / wallet.unitScale
+  const vectorCost = vectorProviders.reduce(
+    (sum, row) => sum + (row.costFen ?? 0),
+    0
+  )
+  const vectorMissing = vectorProviders.filter(
+    (row) => row.costFen === null
+  ).length
+  const vectorVerified = vectorProviders.length > 0 && !vectorMissing
+
   const items = [
     [
-      "生成请求",
-      number(total("requests")),
-      `${number(users)} 个账号 · 完成 ${number(total("completed"))} 次`,
-    ],
-    [
-      "实际扣点",
-      number(points),
-      `输入 ${number(total("inputCharacters"))} 字 · 输出 ${number(total("outputCharacters"))} 字`,
-    ],
-    [
-      "已录入成本",
+      "AI 已录入成本",
       providers.length === missing ? "—" : money(cost),
       `共 ${providers.length} 个站点 · ${missing} 个待核账`,
     ],
     [
-      "每千点成本",
+      "AI 每千点成本",
       verified && points ? money((cost * 1000) / points) : "—",
       missing ? "全部核账后计算" : "按实际扣点折算，含测试费用",
+    ],
+    [
+      "向量已录入成本",
+      vectorProviders.length === vectorMissing ? "—" : money(vectorCost),
+      `共 ${vectorProviders.length} 个站点 · ${vectorMissing} 个待核账`,
+    ],
+    [
+      "向量每千点成本",
+      vectorVerified && vectorPoints
+        ? money((vectorCost * 1000) / vectorPoints)
+        : "—",
+      vectorMissing ? "全部核账后计算" : "按索引与检索实际扣点折算",
     ],
   ]
   return (
@@ -138,7 +214,7 @@ export function AiUsagePage() {
   const [month, setMonth] = useState(() =>
     new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7)
   )
-  const [editing, setEditing] = useState<Station>()
+  const [editing, setEditing] = useState<BillTarget>()
   const valid = /^20\d\d-(0[1-9]|1[0-2])$/.test(month)
   const query = useQuery({
     queryKey: ["ai-usage", month],
@@ -146,17 +222,40 @@ export function AiUsagePage() {
     queryFn: ({ signal }) =>
       api<UsageReport>(`/ai-usage?month=${month}`, { signal }),
   })
+  const vectorQuery = useQuery({
+    queryKey: ["vector-usage", month],
+    enabled: valid,
+    queryFn: ({ signal }) =>
+      api<VectorUsageReport>(`/vector-usage?month=${month}`, { signal }),
+  })
+  const wallet = useQuery({
+    queryKey: ["ai-wallet-usage", month],
+    enabled: valid,
+    queryFn: ({ signal }) =>
+      api<WalletUsage>(`/ai-wallet-usage?month=${month}`, { signal }),
+  })
   const data = valid && !query.error ? query.data : undefined
+  const vectorData = valid && !vectorQuery.error ? vectorQuery.data : undefined
+  const walletData = valid && !wallet.error ? wallet.data : undefined
   return (
     <>
       <PageHeading
         title="AI 用量与成本"
-        description="按上海自然月统计官方生成服务。会员请求按预留时间归属，站点按每次尝试开始时间归属。"
+        description="按上海自然月统计。钱包按请求预留时间归属；生成与向量站点按各次尝试开始时间归属。"
         action={
           <Button
             variant="outline"
-            disabled={!valid || query.isFetching}
-            onClick={() => void query.refetch()}
+            disabled={
+              !valid ||
+              query.isFetching ||
+              vectorQuery.isFetching ||
+              wallet.isFetching
+            }
+            onClick={() => {
+              void query.refetch()
+              void vectorQuery.refetch()
+              void wallet.refetch()
+            }}
           >
             <RefreshCw size={16} />
             刷新
@@ -185,7 +284,7 @@ export function AiUsagePage() {
       )}
       {data && (
         <>
-          <Summary report={data} />
+          <Summary report={data} vectorReport={vectorData} wallet={walletData} />
           <section className="data-panel mb-5">
             <div className="panel-heading flex-wrap">
               <h2>中转站核账</h2>
@@ -236,7 +335,10 @@ export function AiUsagePage() {
                         <td>
                           <Button
                             variant="outline"
-                            onClick={() => setEditing(row)}
+                            disabled={query.isFetching}
+                            onClick={() =>
+                              setEditing({ endpoint: "/ai-usage/cost", row })
+                            }
                           >
                             {row.costFen === null ? "录入账单" : "修改账单"}
                           </Button>
@@ -256,7 +358,7 @@ export function AiUsagePage() {
                           {average(row.latencyMs, row.calls)}
                         </td>
                         <td>
-                          {row.costFen === null
+                          {row.costFen === null || row.calls === 0
                             ? "—"
                             : `¥${number(row.costFen / 100 / row.calls)}`}
                         </td>
@@ -267,68 +369,161 @@ export function AiUsagePage() {
               </div>
             )}
           </section>
-          <section className="data-panel">
-            <div className="panel-heading flex-wrap">
-              <h2>每日生成请求</h2>
-              <span>同一次生成切换站点只计一笔请求</span>
-            </div>
-            {!data.daily.length ? (
-              <p className="p-6 text-sm text-muted-foreground">
-                本月暂无生成请求
-              </p>
-            ) : (
+        </>
+      )}
+      {valid && (
+        <section className="data-panel mb-5">
+          <div className="panel-heading flex-wrap">
+            <h2>向量站点核账</h2>
+            <span>调用包含重试与测试，按输入非空白字符统计</span>
+          </div>
+          <QueryState
+            pending={vectorQuery.isPending}
+            error={vectorQuery.error}
+            retry={vectorQuery.refetch}
+          />
+          {vectorData &&
+            (vectorData.providers.length ? (
               <div className="table-scroll">
-                <table>
+                <table aria-label="向量站点核账">
                   <thead>
                     <tr>
                       {[
-                        "日期",
-                        "请求",
-                        "完成",
-                        "失败",
-                        "取消",
-                        "未结算",
+                        "站点",
+                        "月账单",
+                        "核账",
+                        "调用 / 测试",
+                        "失败 / 取消",
                         "输入字数",
-                        "输出字数",
-                        "实际扣点",
+                        "平均总耗时",
+                        "每次调用成本",
                       ].map((text) => (
                         <th key={text}>{text}</th>
                       ))}
                     </tr>
                   </thead>
                   <tbody>
-                    {data.daily.map((day) => (
-                      <tr key={day.day}>
-                        <td>{day.day}</td>
-                        {[
-                          day.requests,
-                          day.completed,
-                          day.failed,
-                          day.cancelled,
-                          day.pending,
-                          day.inputCharacters,
-                          day.outputCharacters,
-                          day.chargedUnits / 1000,
-                        ].map((value, i) => (
-                          <td key={i}>{number(value)}</td>
-                        ))}
+                    {vectorData.providers.map((row) => (
+                      <tr key={row.providerId}>
+                        <td>
+                          {row.name}
+                          <div
+                            className="text-xs text-muted-foreground"
+                            title={row.providerId}
+                          >
+                            {row.providerId.slice(0, 8)}
+                          </div>
+                        </td>
+                        <td>
+                          {row.costFen === null ? (
+                            <Badge>待核账</Badge>
+                          ) : (
+                            money(row.costFen)
+                          )}
+                        </td>
+                        <td>
+                          <Button
+                            variant="outline"
+                            disabled={vectorQuery.isFetching}
+                            onClick={() =>
+                              setEditing({
+                                endpoint: "/vector-usage/cost",
+                                row,
+                              })
+                            }
+                          >
+                            {row.costFen === null ? "录入账单" : "修改账单"}
+                          </Button>
+                        </td>
+                        <td>
+                          {number(row.calls)} / {number(row.tests)}
+                        </td>
+                        <td>
+                          {number(row.failed)} / {number(row.cancelled)}
+                        </td>
+                        <td>{number(row.inputCharacters)}</td>
+                        <td>{average(row.latencyMs, row.calls)}</td>
+                        <td>
+                          {row.costFen === null || row.calls === 0
+                            ? "—"
+                            : `¥${number(row.costFen / 100 / row.calls)}`}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-            )}
-          </section>
-          <p className="page-note">
-            站点字数包含固定阅读指令，发生断流或截断时可能与会员计费字数不同。费用以人工核对的人民币账单为准，不包含向量服务。
-          </p>
-        </>
+            ) : (
+              <p className="p-6 text-sm text-muted-foreground">
+                本月暂无向量站点调用
+              </p>
+            ))}
+        </section>
+      )}
+      {valid && (
+        <section className="data-panel">
+          <div className="panel-heading">
+            <h2>钱包分类用量</h2>
+          </div>
+          <QueryState
+            pending={wallet.isPending}
+            error={wallet.error}
+            retry={wallet.refetch}
+          />
+          {walletData &&
+            (walletData.categories.length ? (
+              <div className="table-scroll">
+                <table aria-label="钱包分类用量">
+                  <thead>
+                    <tr>
+                      {[
+                        "分类",
+                        "请求",
+                        "已结算",
+                        "已释放",
+                        "预留中",
+                        "实际扣点",
+                      ].map((label) => (
+                        <th key={label}>{label}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {walletData.categories.map((row) => (
+                      <tr key={row.category}>
+                        <td>{categories[row.category] ?? row.category}</td>
+                        <td>{number(row.requests)}</td>
+                        <td>{number(row.settled)}</td>
+                        <td>{number(row.released)}</td>
+                        <td>{number(row.reserved)}</td>
+                        <td>
+                          {number(row.chargedUnits / walletData.unitScale)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="p-6 text-sm text-muted-foreground">
+                本月暂无钱包用量
+              </p>
+            ))}
+        </section>
+      )}
+      {data && (
+        <p className="page-note">
+          站点字数包含固定阅读指令，发生断流或截断时可能与会员计费字数不同。费用以人工核对的人民币账单为准。
+        </p>
       )}
       {editing && (
         <Bill
-          row={editing}
+          target={editing}
           close={() => setEditing(undefined)}
-          reload={() => void query.refetch()}
+          reload={() => {
+            if (editing.endpoint === "/ai-usage/cost") void query.refetch()
+            else void vectorQuery.refetch()
+          }}
         />
       )}
     </>

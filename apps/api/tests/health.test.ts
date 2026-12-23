@@ -36,8 +36,8 @@ describe('API 存活检查与错误边界', () => {
   });
 
   it.each([
-    ['GET', '/api/admin/v1/diagnostics/settings'],
-    ['PUT', '/api/admin/v1/diagnostics/settings'],
+    ['GET', '/api/v1/admin/diagnostics/settings'],
+    ['PUT', '/api/v1/admin/diagnostics/settings'],
     ['GET', '/api/v1/diagnostics/config'],
     ['GET', '/api/v1/diagnostics/page'],
     ['GET', '/api/v1/diagnostics/status'],

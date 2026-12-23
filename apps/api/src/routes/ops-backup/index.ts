@@ -1,6 +1,13 @@
 import { Elysia, t } from 'elysia';
 import { z } from 'zod';
 import { errorResponseModel } from '../../libs/error-model';
+import {
+  adminActor,
+  adminDetail,
+  baseAdminErrorModels,
+  noStoreJson,
+  respondAdminResult,
+} from '../../libs/route-helpers';
 import { adminAccess } from '../../plugins/admin-access';
 import {
   BackupError,
@@ -17,13 +24,7 @@ import {
   triggerManualBackup,
 } from './service';
 
-const path = '/api/admin/v1/ops/backup';
-
-const baseErrors = {
-  401: errorResponseModel(t.Literal('UNAUTHORIZED')),
-  403: errorResponseModel(t.Literal('FORBIDDEN')),
-  500: errorResponseModel(t.Literal('INTERNAL_SERVER_ERROR')),
-};
+const path = '/api/v1/admin/ops/backup';
 
 const backupErrorResponse = errorResponseModel(
   t.UnionEnum([
@@ -36,56 +37,20 @@ const backupErrorResponse = errorResponseModel(
   ]),
 );
 
-const detail = (operationId: string, summary: string) => ({
-  operationId,
-  summary,
-  description: summary,
-  tags: ['管理'],
-  security: [{ bearerAuth: [] }],
-});
-
-const actor = (request: Request, actorUserId: string) => ({
-  actorUserId,
-  authorization: request.headers.get('authorization') ?? '',
-});
-
-async function respond<T>(
-  work: () => Promise<T | 'unauthorized' | 'forbidden'>,
-) {
-  try {
-    const result = await work();
-    if (result === 'unauthorized') {
-      return Response.json(
-        { error: { code: 'UNAUTHORIZED', message: '未登录或会话已失效。' } },
-        { status: 401, headers: { 'cache-control': 'no-store' } },
-      );
-    }
-    if (result === 'forbidden') {
-      return Response.json(
-        { error: { code: 'FORBIDDEN', message: '无权访问此运维配置。' } },
-        { status: 403, headers: { 'cache-control': 'no-store' } },
-      );
-    }
-    return Response.json(
-      { data: result },
-      { status: 200, headers: { 'cache-control': 'no-store' } },
-    );
-  } catch (error) {
-    if (error instanceof BackupError) {
+const respond = <T>(work: () => Promise<T | 'unauthorized' | 'forbidden'>) =>
+  respondAdminResult(work, {
+    forbiddenMessage: '无权访问此运维配置。',
+    mapError: (error) => {
+      if (!(error instanceof BackupError)) return null;
       const [httpCode, fallbackMessage] = backupFailures[error.code];
-      return Response.json(
+      return noStoreJson(
         {
-          error: {
-            code: error.code,
-            message: error.detail || fallbackMessage,
-          },
+          error: { code: error.code, message: error.detail || fallbackMessage },
         },
-        { status: httpCode, headers: { 'cache-control': 'no-store' } },
+        httpCode,
       );
-    }
-    throw error;
-  }
-}
+    },
+  });
 
 export const opsBackupRoutes = new Elysia({ name: 'ops-backup-routes' })
   .use(adminAccess)
@@ -94,15 +59,15 @@ export const opsBackupRoutes = new Elysia({ name: 'ops-backup-routes' })
     {
       response: {
         200: z.object({ data: backupConfigOutput }),
-        ...baseErrors,
+        ...baseAdminErrorModels,
       },
-      detail: detail(
+      detail: adminDetail(
         'getOpsBackup',
         '读取 S3 兼容异地热备份配置与最近备份历史（仅超管）。',
       ),
     },
     ({ request, adminUser }) =>
-      respond(() => readBackupConfig(actor(request, adminUser.id))),
+      respond(() => readBackupConfig(adminActor(request, adminUser.id))),
   )
   .put(
     path,
@@ -110,7 +75,7 @@ export const opsBackupRoutes = new Elysia({ name: 'ops-backup-routes' })
       body: backupConfigInput,
       response: {
         200: z.object({ data: backupConfigOutput }),
-        ...baseErrors,
+        ...baseAdminErrorModels,
         400: errorResponseModel(t.Literal('INVALID_JSON')),
         409: backupErrorResponse,
         422: errorResponseModel(
@@ -118,31 +83,31 @@ export const opsBackupRoutes = new Elysia({ name: 'ops-backup-routes' })
         ),
         503: backupErrorResponse,
       },
-      detail: detail(
+      detail: adminDetail(
         'saveOpsBackup',
         '更新 S3 兼容异地热备份配置并同步运行时文件（仅超管）。',
       ),
     },
     ({ request, adminUser, body }) =>
-      respond(() => saveBackupConfig(actor(request, adminUser.id), body)),
+      respond(() => saveBackupConfig(adminActor(request, adminUser.id), body)),
   )
   .post(
     `${path}/test`,
     {
       response: {
         200: z.object({ data: backupTestOutput }),
-        ...baseErrors,
+        ...baseAdminErrorModels,
         502: backupErrorResponse,
         503: backupErrorResponse,
       },
-      detail: detail(
+      detail: adminDetail(
         'testOpsBackupStorage',
         '校验已保存的 S3 对象存储连通性与签名权限（仅超管）。',
       ),
     },
     ({ request, adminUser }) =>
       respond(() =>
-        testBackupStorage(actor(request, adminUser.id), {
+        testBackupStorage(adminActor(request, adminUser.id), {
           signal: request.signal,
         }),
       ),
@@ -152,15 +117,15 @@ export const opsBackupRoutes = new Elysia({ name: 'ops-backup-routes' })
     {
       response: {
         200: z.object({ data: backupTriggerOutput }),
-        ...baseErrors,
+        ...baseAdminErrorModels,
         409: backupErrorResponse,
         503: backupErrorResponse,
       },
-      detail: detail(
+      detail: adminDetail(
         'triggerOpsBackupRun',
         '立即触发一次异地 SQLite 在线热备份（仅超管）。',
       ),
     },
     ({ request, adminUser }) =>
-      respond(() => triggerManualBackup(actor(request, adminUser.id))),
+      respond(() => triggerManualBackup(adminActor(request, adminUser.id))),
   );

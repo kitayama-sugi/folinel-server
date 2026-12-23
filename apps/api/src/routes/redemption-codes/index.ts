@@ -88,7 +88,7 @@ export const adminRedemptionRoutes = new Elysia({ name: 'admin-redemptions' })
       },
       detail: {
         operationId: 'createRedemptionCodes',
-        summary: 'POST /api/admin/v1/redemption-codes',
+        summary: 'POST /api/v1/admin/redemption-codes',
         tags: ['管理', '会员'],
         security: [{ bearerAuth: [] }],
         description:
@@ -121,7 +121,7 @@ export const adminRedemptionRoutes = new Elysia({ name: 'admin-redemptions' })
       response: { 200: codePageModel, ...membershipErrors },
       detail: {
         operationId: 'listRedemptionCodes',
-        summary: 'GET /api/admin/v1/redemption-codes',
+        summary: 'GET /api/v1/admin/redemption-codes',
         tags: ['管理', '会员'],
         security: [{ bearerAuth: [] }],
         description:
@@ -161,7 +161,7 @@ export const adminRedemptionRoutes = new Elysia({ name: 'admin-redemptions' })
       },
       detail: {
         operationId: 'getRedemptionCode',
-        summary: 'GET /api/admin/v1/redemption-codes/{codeId}',
+        summary: 'GET /api/v1/admin/redemption-codes/{codeId}',
         tags: ['管理', '会员'],
         security: [{ bearerAuth: [] }],
         description:
@@ -202,7 +202,7 @@ export const adminRedemptionRoutes = new Elysia({ name: 'admin-redemptions' })
       },
       detail: {
         operationId: 'disableRedemptionCode',
-        summary: 'PATCH /api/admin/v1/redemption-codes/{codeId}/status',
+        summary: 'PATCH /api/v1/admin/redemption-codes/{codeId}/status',
         tags: ['管理', '会员'],
         security: [{ bearerAuth: [] }],
         description:

@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crdt_sync/src/loadtest_client.dart';
+import 'loadtest_client.dart';
 
 Future<void> main(List<String> args) async {
   late final LoadTestConfig config;

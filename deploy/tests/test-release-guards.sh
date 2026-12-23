@@ -37,7 +37,7 @@ valid=yes
 rollback=yes
 for reason in incompatible missing invalid compatible; do
   saved=$(mktemp -d "$base/units.XXXXXX")
-  touch "$saved/folinel.service" "$saved/folinel-crdt.service"
+  touch "$saved/lateron.service" "$saved/lateron-crdt.service"
   case $reason in
     incompatible) state=pending ;;
     missing) state=current; mv "$library" "$library.old" ;;
@@ -46,7 +46,7 @@ for reason in incompatible missing invalid compatible; do
   esac
   if (trap finish_deploy EXIT; exit 9); then exit 1; else [[ $? == 9 ]]; fi
   if [[ $reason == compatible ]]; then
-    [[ $(readlink "$base/current") == "$previous" && -f $units/folinel-crdt.service ]]
+    [[ $(readlink "$base/current") == "$previous" && -f $units/lateron-crdt.service ]]
     grep -q '^healthy$' "$base/events"
   else
     [[ $(readlink "$base/current") == "$base/next" ]]

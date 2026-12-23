@@ -1,9 +1,0 @@
-[Unit]
-Description=Trigger immediate Folinel off-site SQLite backup when requested from Admin UI
-
-[Path]
-PathExists=/var/lib/folinel/backup-trigger.json
-Unit=folinel-backup.service
-
-[Install]
-WantedBy=multi-user.target

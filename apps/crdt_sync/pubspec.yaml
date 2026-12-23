@@ -1,13 +1,11 @@
 name: crdt_sync
-description: A sample command-line application.
+description: Folinel CRDT HTTP and SSE sync server.
 version: 1.0.0
 publish_to: none
-# repository: https://github.com/my_org/my_repo
 
 environment:
   sdk: ^3.14.0
 
-# Add regular dependencies here.
 dependencies:
   crdt_lf: 5.5.0
   crdt_lf_sqlite: 0.3.3+1

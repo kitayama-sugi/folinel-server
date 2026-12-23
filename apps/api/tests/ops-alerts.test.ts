@@ -28,7 +28,7 @@ let runtimeDir: string;
 let store: Awaited<ReturnType<typeof openSqliteStore>>;
 let app: ReturnType<typeof createApp>;
 
-const BASE = '/api/admin/v1/ops/alerts';
+const BASE = '/api/v1/admin/ops/alerts';
 
 function call(
   method = 'GET',
@@ -90,7 +90,7 @@ afterEach(async () => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-describe('多平台运维告警通知 API（/api/admin/v1/ops/alerts）', () => {
+describe('多平台运维告警通知 API（/api/v1/admin/ops/alerts）', () => {
   it('仅允许 super_admin 访问，拒绝未登录、普通用户和普通管理员', async () => {
     expect((await call('GET', undefined, null)).status).toBe(401);
     expect((await call('GET', undefined, 'member')).status).toBe(403);

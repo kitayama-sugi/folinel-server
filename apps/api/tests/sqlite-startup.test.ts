@@ -50,7 +50,7 @@ describe('SQLite 启动版本检查只读且不自动迁移', () => {
     'drop table device_code',
     'drop table site_settings',
     'drop table vector_provider',
-    'drop table vector_request',
+    'drop table vector_provider_usage',
     'drop table vector_document',
     'drop table vector_settings',
     'drop table ai_provider',
@@ -58,9 +58,11 @@ describe('SQLite 启动版本检查只读且不自动迁移', () => {
     'drop table ai_settings',
     'drop table alert_settings',
     'drop table alert_channel',
+    'drop table ai_wallet',
     'drop table backup_settings',
     'alter table ai_settings drop column max_output',
     'alter table ai_provider drop column paused',
+    'alter table vector_provider drop column cooldown_until',
   ])('不完整结构明确拒绝：%s', async (statement) => {
     await store.transaction(async (tx) => {
       await tx.run(sql.raw(statement));
@@ -121,7 +123,7 @@ const oldContentTables = () =>
     ),
   );
 
-it('升级 0014 保留生成模型和站点，商业价格不填入默认值', async () => {
+it('升级 0014 保留生成模型和站点，移除已废弃费率列并补齐向量暂停列', async () => {
   await openPreviousVersion(14);
   const id = randomUUID();
   await store.transaction(async (tx) => {
@@ -136,16 +138,12 @@ it('升级 0014 保留生成模型和站点，商业价格不填入默认值', a
   await assertSqliteSchemaCurrent(store);
   expect(
     await store.transaction((tx) =>
-      tx.all(
-        sql`select revision,model,input_rate,output_rate,concurrency from ai_settings`,
-      ),
+      tx.all(sql`select revision,model,concurrency from ai_settings`),
     ),
   ).toEqual([
     {
       revision: 3,
       model: 'example',
-      input_rate: null,
-      output_rate: null,
       concurrency: 2,
     },
   ]);
@@ -156,7 +154,7 @@ it('升级 0014 保留生成模型和站点，商业价格不填入默认值', a
   ).toEqual([{ id, paused: 0, cooldown_until: null }]);
 });
 
-it.each([3, 4, 5, 6, 7, 8, 11, 13, 14, 15])(
+it.each([3, 4, 5, 6, 7, 8, 11, 13, 14, 15, 19])(
   '从迁移 %i 显式升级保留域名和账号的通知版本',
   async (version) => {
     await openPreviousVersion(version);
@@ -250,7 +248,6 @@ it('从 0009 删除旧内容与设备结构；账号、基础会话、会员、�
         'membership',
         'audit_event',
         'ai_subscription',
-        'ai_period',
         'sync_notification_state',
       ])
         records[table] =
@@ -269,4 +266,11 @@ it('从 0009 删除旧内容与设备结构；账号、基础会话、会员、�
   await assertSqliteSchemaCurrent(store);
   expect(await oldContentTables()).toEqual([]);
   expect(await accountRecords()).toEqual(before);
+  expect(
+    await store.transaction((tx) =>
+      tx.all(
+        sql`select name from sqlite_schema where type='table' and name in ('ai_period','ai_request','ai_ledger','vector_request')`,
+      ),
+    ),
+  ).toEqual([]);
 });

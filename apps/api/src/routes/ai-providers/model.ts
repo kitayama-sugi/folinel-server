@@ -53,10 +53,7 @@ const provider = z.strictObject({
   timeoutMs: z.number().int().min(1000).max(30000),
   enabled: z.boolean(),
 });
-const rate = z.number().int().min(1).max(1000000).nullable();
 const limits = {
-  inputRate: rate,
-  outputRate: rate,
   maxInput: z.number().int().min(1).max(200000),
   maxOutput: z.number().int().min(1).max(32000),
   concurrency: z.number().int().min(1).max(8),
@@ -120,20 +117,6 @@ export const costInput = z.strictObject({
 });
 export const report = z.object({
   month,
-  users: n,
-  daily: z.array(
-    z.object({
-      day: z.iso.date(),
-      requests: n,
-      completed: n,
-      failed: n,
-      cancelled: n,
-      pending: n,
-      inputCharacters: n,
-      outputCharacters: n,
-      chargedUnits: n,
-    }),
-  ),
   providers: z.array(
     costInput.extend({
       name: z.string(),

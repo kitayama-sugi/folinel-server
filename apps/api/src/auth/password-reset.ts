@@ -1,11 +1,12 @@
 import { sql } from 'drizzle-orm';
-import { RateLimiterMemory, RateLimiterRes } from 'rate-limiter-flexible';
+import { RateLimiterMemory } from 'rate-limiter-flexible';
 import { z } from 'zod';
 import type { SqliteExecutor } from '../db/sqlite/client';
 import type { Database } from '../db/sqlite/runtime';
 import { db } from '../db/sqlite/runtime';
 import { user } from '../db/sqlite/schema';
 import { sendPasswordResetCode } from '../email/smtp';
+import { tryConsumeRateLimit } from '../libs/rate-limit';
 import { createTransactionAuth } from './config';
 import {
   prepareEmailOtp,
@@ -81,15 +82,12 @@ export async function requestPasswordResetCode(
   if (!parsed.success) return { status: 'invalid' };
   const email = parsed.data;
   try {
-    try {
-      await passwordResetRequestLimiter.consume(email);
-    } catch (error) {
-      if (error instanceof RateLimiterRes)
-        throw new RequestRejected(
-          'limited',
-          Math.max(1, Math.ceil(error.msBeforeNext / 1000)),
-        );
-      throw error;
+    const retryAfter = await tryConsumeRateLimit(
+      passwordResetRequestLimiter,
+      email,
+    );
+    if (retryAfter !== null) {
+      throw new RequestRejected('limited', retryAfter);
     }
     return await withDeliverySlot<RequestResult>(async (reserve) => {
       const { current, prepared } = await database.transaction(

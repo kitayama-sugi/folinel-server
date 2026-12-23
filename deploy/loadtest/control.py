@@ -86,7 +86,7 @@ def setup(root, source_ip, users=1000):
     (root / 'data').mkdir(mode=0o700)
     (root / 'caddy-state').mkdir(mode=0o700)
     (root / 'baseline.json').write_text(json.dumps(units_status(
-        ['folinel.service', 'folinel-crdt.service', 'caddy.service'])))
+        ['lateron.service', 'lateron-crdt.service', 'caddy.service'])))
     source = root / 'source'
     env = {
         'NODE_ENV': 'production', 'API_PORT': '18787', 'API_HOST': '127.0.0.1',
@@ -118,7 +118,9 @@ def setup(root, source_ip, users=1000):
     binary = source / 'apps/crdt_sync/build/cli/linux_x64/bundle/bin/crdt_sync'
     run(root, [str(binary), 'init'], build_env)
     run(root, [str(binary), 'check'], build_env)
-    snippet = (source / 'deploy/Caddyfile').read_text().split('api.whispera.ink {', 1)[0]
+    caddyfile = (source / 'deploy/Caddyfile').read_text()
+    api_fragment = '(folinel_api) {'
+    snippet = api_fragment + caddyfile.split(api_fragment, 1)[1].split('api.whispera.ink {', 1)[0]
     snippet = snippet.replace('127.0.0.1:8790', '127.0.0.1:18790').replace('127.0.0.1:8787', '127.0.0.1:18787')
     config = root / 'Caddyfile'
     config.write_text('''{

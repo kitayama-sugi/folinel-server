@@ -38,8 +38,8 @@ def _healthy_inputs():
     }
     services = {
         'caddy.service': {'activeState': 'active', 'rssBytes': 120 * monitor.MIB},
-        'folinel.service': {'activeState': 'active', 'rssBytes': 90 * monitor.MIB},
-        'folinel-crdt.service': {'activeState': 'active', 'rssBytes': 64 * monitor.MIB},
+        'lateron.service': {'activeState': 'active', 'rssBytes': 90 * monitor.MIB},
+        'lateron-crdt.service': {'activeState': 'active', 'rssBytes': 64 * monitor.MIB},
     }
     storage = {
         'diskUsedPercent': 35.0,
@@ -166,7 +166,7 @@ class CheckHealthTests(unittest.TestCase):
 
     def test_evaluate_health_inactive_service_is_critical(self):
         caddy_log, crdt, services, storage = _healthy_inputs()
-        services['folinel-crdt.service']['activeState'] = 'failed'
+        services['lateron-crdt.service']['activeState'] = 'failed'
         level, alerts = monitor.evaluate_health(caddy_log, crdt, services, storage)
         self.assertEqual(level, 'crit')
         self.assertTrue(any(a['code'] == 'service_inactive' for a in alerts))
@@ -202,11 +202,12 @@ class CheckHealthTests(unittest.TestCase):
 
     def test_caddyfile_keeps_proxy_smoke_snippet_clean_and_redacts_prod_logs(self):
         text = (DEPLOY_DIR / 'Caddyfile').read_text()
-        snippet, prod = text.split('api.whispera.ink {', 1)
-        # proxy-smoke.py 与 loadtest/control.py 依赖 api.whispera.ink 之前仅含 folinel_api 片段
-        self.assertIn('(folinel_api)', snippet)
+        prod, remainder = text.split('(folinel_api) {', 1)
+        snippet, sites = remainder.split('api.whispera.ink {', 1)
+        # 隔离代理只使用 folinel_api 片段；生产日志定义必须先于第一次 import。
         self.assertNotIn('/var/log/caddy', snippet)
-        # 生产站点日志必须剥离所有请求/响应头与查询串，防止泄露凭据
+        self.assertIn('(folinel_access_log)', prod)
+        self.assertIn('import folinel_access_log', sites)
         self.assertIn('/var/log/caddy/folinel-access.log', prod)
         self.assertIn('request>headers delete', prod)
         self.assertIn('resp_headers delete', prod)

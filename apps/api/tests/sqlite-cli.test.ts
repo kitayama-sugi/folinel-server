@@ -117,4 +117,11 @@ describe('SQLite 显式初始化命令与 Bun 运行时', () => {
       output: 'Bun SQLite 注册 HTTP、SMTP 失败、并发确认与基础会话通过。\n',
     });
   }, 15000);
+  it('Bun 真实 HTTP 先推送 AI 文本再交付已结算回执', async () => {
+    const result = await run('tests/fixtures/ai-task-http.js');
+    expect(result).toEqual({
+      code: 0,
+      output: 'Bun AI SSE 首帧与结算通过。\n',
+    });
+  }, 15000);
 });

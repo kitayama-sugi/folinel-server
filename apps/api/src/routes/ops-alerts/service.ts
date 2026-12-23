@@ -2,6 +2,7 @@ import { asc, eq } from 'drizzle-orm';
 import {
   AccessRejected,
   type ManagementInput,
+  requireSuperAdminPermission,
 } from '../../auth/management-policy';
 import type { SqliteTransaction } from '../../db/sqlite/client';
 import { db } from '../../db/sqlite/runtime';
@@ -11,15 +12,7 @@ import {
   auditEvent,
 } from '../../db/sqlite/schema';
 import { isSmtpConfigured } from '../../email/smtp';
-import {
-  maskWebhookUrl,
-  RUNTIME_ALERT_CONFIG_FILE,
-  RUNTIME_MONITOR_STATUS_FILE,
-  readRuntimeJson,
-  writeRuntimeJson,
-} from '../../libs/ops-runtime';
-import { providerKeys } from '../../libs/provider-keys';
-import { requireAlertAdmin } from './access';
+import { maskWebhookUrl } from '../../libs/ops-runtime';
 import {
   type AlertPayloadEvent,
   type AlertTransport,
@@ -31,15 +24,17 @@ import {
   type AlertConfigView,
   AlertError,
   type DecryptedAlertChannel,
-  monitorStatusOutput,
   type StoredChannelConfig,
   type StoredChannelSecret,
 } from './model';
-
-const { seal, open } = providerKeys(
-  'ops-alert-v1',
-  () => new AlertError('ALERT_NOT_CONFIGURED'),
-);
+import {
+  openAlertSecret,
+  parseAlertChannelConfig,
+  readMonitorStatus,
+  sealAlertSecret,
+  syncRuntimeAlertFile,
+  toAlertChannelView,
+} from './runtime';
 
 const WEBHOOK_KINDS = new Set<AlertChannelKind>([
   'feishu',
@@ -49,50 +44,6 @@ const WEBHOOK_KINDS = new Set<AlertChannelKind>([
   'slack',
   'webhook',
 ]);
-
-function sealSecret(
-  id: string,
-  kind: AlertChannelKind,
-  secret: StoredChannelSecret,
-): string {
-  return seal({ id, baseUrl: kind }, JSON.stringify(secret));
-}
-
-function openSecret(
-  id: string,
-  kind: AlertChannelKind,
-  ciphertext: string,
-): StoredChannelSecret {
-  try {
-    const parsed = JSON.parse(
-      open({ id, baseUrl: kind, encryptedApiKey: ciphertext }),
-    );
-    return parsed && typeof parsed === 'object'
-      ? (parsed as StoredChannelSecret)
-      : {};
-  } catch (error) {
-    if (error instanceof AlertError) throw error;
-    throw new AlertError('ALERT_NOT_CONFIGURED');
-  }
-}
-
-function parseConfig(raw: string): StoredChannelConfig {
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object'
-      ? (parsed as StoredChannelConfig)
-      : {};
-  } catch {
-    return {};
-  }
-}
-
-function readMonitorStatus(): AlertConfigView['monitorStatus'] {
-  const raw = readRuntimeJson<unknown>(RUNTIME_MONITOR_STATUS_FILE);
-  if (!raw) return null;
-  const parsed = monitorStatusOutput.safeParse(raw);
-  return parsed.success ? parsed.data : null;
-}
 
 async function readAlertRows(tx: SqliteTransaction) {
   const [settings] = await tx.select().from(alertSettings).limit(1);
@@ -109,72 +60,12 @@ async function readAlertRows(tx: SqliteTransaction) {
   };
 }
 
-function toChannelView(
-  row: typeof alertChannel.$inferSelect,
-): AlertConfigView['channels'][number] {
-  const config = parseConfig(row.configJson);
-  let secret: StoredChannelSecret = {};
-  try {
-    secret = openSecret(row.id, row.kind, row.encryptedSecret);
-  } catch {
-    secret = {};
-  }
-  const secretConfigured =
-    row.kind === 'email'
-      ? true
-      : row.kind === 'telegram'
-        ? Boolean(secret.botToken)
-        : Boolean(secret.webhookUrl);
-  return {
-    id: row.id,
-    name: row.name,
-    kind: row.kind,
-    enabled: row.enabled,
-    minLevel: row.minLevel,
-    chatId: config.chatId ?? null,
-    apiBaseUrl: config.apiBaseUrl ?? null,
-    recipients: config.recipients ?? [],
-    webhookHint: config.webhookHint ?? null,
-    secretConfigured,
-    signSecretConfigured: Boolean(secret.signSecret),
-    authHeaderConfigured: Boolean(secret.authHeader),
-  };
-}
-
-function syncRuntimeAlertFile(state: {
-  revision: number;
-  enabled: boolean;
-  cooldownSeconds: number;
-  notifyRecovery: boolean;
-  decryptedChannels: DecryptedAlertChannel[];
-}): void {
-  const activeChannels = state.enabled
-    ? state.decryptedChannels.filter((c) => c.enabled)
-    : [];
-  writeRuntimeJson(RUNTIME_ALERT_CONFIG_FILE, {
-    version: 1,
-    revision: state.revision,
-    enabled: state.enabled,
-    cooldownSeconds: state.cooldownSeconds,
-    notifyRecovery: state.notifyRecovery,
-    channels: activeChannels.map((c) => ({
-      id: c.id,
-      name: c.name,
-      kind: c.kind,
-      enabled: c.enabled,
-      minLevel: c.minLevel,
-      config: c.config,
-      secret: c.secret,
-    })),
-  });
-}
-
 export async function readAlertConfig(
   actor: ManagementInput,
 ): Promise<AlertConfigView | 'unauthorized' | 'forbidden'> {
   try {
     return await db.transaction(async (tx) => {
-      await requireAlertAdmin(tx, actor, 'read');
+      await requireSuperAdminPermission(tx, actor, { opsAlert: ['read'] });
       const stored = await readAlertRows(tx);
       return {
         revision: stored.revision,
@@ -182,7 +73,7 @@ export async function readAlertConfig(
         cooldownSeconds: stored.cooldownSeconds,
         notifyRecovery: stored.notifyRecovery,
         smtpConfigured: isSmtpConfigured(),
-        channels: stored.channels.map(toChannelView),
+        channels: stored.channels.map(toAlertChannelView),
         monitorStatus: readMonitorStatus(),
       };
     });
@@ -198,7 +89,9 @@ export async function saveAlertConfig(
 ): Promise<AlertConfigView | 'unauthorized' | 'forbidden'> {
   try {
     const result = await db.transaction(async (tx) => {
-      const admin = await requireAlertAdmin(tx, actor, 'publish');
+      const admin = await requireSuperAdminPermission(tx, actor, {
+        opsAlert: ['publish'],
+      });
       const stored = await readAlertRows(tx);
       if (draft.revision !== stored.revision) {
         throw new AlertError('ALERT_CONFIG_CONFLICT');
@@ -214,9 +107,15 @@ export async function saveAlertConfig(
       for (const item of draft.channels) {
         const previous = existingMap.get(item.id.toLowerCase());
         const sameKind = previous && previous.kind === item.kind;
-        const prevConfig = sameKind ? parseConfig(previous.configJson) : {};
+        const prevConfig = sameKind
+          ? parseAlertChannelConfig(previous.configJson)
+          : {};
         const prevSecret = sameKind
-          ? openSecret(previous.id, previous.kind, previous.encryptedSecret)
+          ? openAlertSecret(
+              previous.id,
+              previous.kind,
+              previous.encryptedSecret,
+            )
           : {};
 
         const nextConfig: StoredChannelConfig = {};
@@ -276,7 +175,7 @@ export async function saveAlertConfig(
           );
         }
 
-        const encryptedSecret = sealSecret(
+        const encryptedSecret = sealAlertSecret(
           item.id.toLowerCase(),
           item.kind,
           nextSecret,
@@ -343,7 +242,7 @@ export async function saveAlertConfig(
           cooldownSeconds: updated.cooldownSeconds,
           notifyRecovery: updated.notifyRecovery,
           smtpConfigured: isSmtpConfigured(),
-          channels: updated.channels.map(toChannelView),
+          channels: updated.channels.map(toAlertChannelView),
           monitorStatus: readMonitorStatus(),
         },
         runtime: {
@@ -389,7 +288,9 @@ export async function testAlertChannel(
 > {
   try {
     const loaded = await db.transaction(async (tx) => {
-      const admin = await requireAlertAdmin(tx, actor, 'test');
+      const admin = await requireSuperAdminPermission(tx, actor, {
+        opsAlert: ['test'],
+      });
       const [row] = await tx
         .select()
         .from(alertChannel)
@@ -404,8 +305,8 @@ export async function testAlertChannel(
         kind: row.kind,
         enabled: row.enabled,
         minLevel: row.minLevel,
-        config: parseConfig(row.configJson),
-        secret: openSecret(row.id, row.kind, row.encryptedSecret),
+        config: parseAlertChannelConfig(row.configJson),
+        secret: openAlertSecret(row.id, row.kind, row.encryptedSecret),
       };
       return { adminId: admin.id, channel: decrypted };
     });

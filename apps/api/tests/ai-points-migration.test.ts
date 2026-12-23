@@ -87,7 +87,7 @@ it('从真实0008迁移保留旧Pro／Max／Lifetime、兑换码及关联赠点�
     expect(await upgradeSqliteDatabase(path)).toBe(false);
     await assertSqliteSchemaCurrent(connection.db);
     expect(await snapshot()).toEqual(before);
-    expect(await connection.db.select().from(t.aiPeriod)).toEqual([]);
+    expect(await connection.db.select().from(t.aiGiftPeriod)).toEqual([]);
     expect(await connection.db.select().from(t.aiSubscription)).toEqual([]);
     expect(
       (await connection.client.execute('pragma foreign_key_check')).rows,

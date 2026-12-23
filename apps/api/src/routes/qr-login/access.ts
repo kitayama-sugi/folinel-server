@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { RateLimiterMemory, RateLimiterRes } from 'rate-limiter-flexible';
+import { RateLimiterMemory } from 'rate-limiter-flexible';
 import { createTransactionAuth } from '../../auth/config';
 import {
   lockCurrentSession,
@@ -7,6 +7,7 @@ import {
 } from '../../auth/management-policy';
 import type { SqliteTransaction } from '../../db/sqlite/client';
 import { auditEvent, session } from '../../db/sqlite/schema';
+import { tryConsumeRateLimit } from '../../libs/rate-limit';
 import { QrLoginError, qrKnownError } from './errors';
 
 export const qrCreationLimiter = new RateLimiterMemory({
@@ -22,15 +23,9 @@ export const qrReviewLimiter = new RateLimiterMemory({
   duration: 60,
 });
 export async function consumeQrLimit(limiter: RateLimiterMemory, key: string) {
-  try {
-    await limiter.consume(key);
-  } catch (error) {
-    if (error instanceof RateLimiterRes)
-      throw new QrLoginError(
-        'RATE_LIMITED',
-        Math.max(1, Math.ceil(error.msBeforeNext / 1000)),
-      );
-    throw error;
+  const retryAfter = await tryConsumeRateLimit(limiter, key);
+  if (retryAfter !== null) {
+    throw new QrLoginError('RATE_LIMITED', retryAfter);
   }
 }
 export async function requireQrActor(

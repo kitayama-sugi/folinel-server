@@ -4,7 +4,6 @@ import { IncomingMessage } from 'node:http';
 import { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app';
 import { initializeSqliteDatabase } from '../src/db/sqlite/migrate';
@@ -12,13 +11,12 @@ import { db } from '../src/db/sqlite/runtime';
 import * as t from '../src/db/sqlite/schema';
 import { openSqliteStore } from '../src/db/sqlite/store';
 import * as transport from '../src/libs/provider-http';
-import { StorageMaintenance } from '../src/maintenance/storage';
-import { reserveAiPoints } from '../src/routes/ai-points/service';
+import { AI_PROMPT_TASKS } from '../src/routes/ai-prompts';
 
 let directory: string;
 let store: Awaited<ReturnType<typeof openSqliteStore>>;
 let app: ReturnType<typeof createApp>;
-const path = '/api/admin/v1/ai-providers';
+const path = '/api/v1/admin/ai-providers';
 const secret = randomUUID();
 const first = {
   id: randomUUID(),
@@ -83,9 +81,7 @@ beforeEach(async () => {
   await initializeSqliteDatabase(file);
   store = await openSqliteStore(file);
   vi.spyOn(db, 'transaction').mockImplementation(store.transaction);
-  vi.stubEnv('AI_MONTHLY_POINTS', '100');
-  vi.stubEnv('AI_INPUT_POINTS_PER_1000_CHARS', '2');
-  vi.stubEnv('AI_OUTPUT_POINTS_PER_1000_CHARS', '3');
+  vi.stubEnv('AI_MONTHLY_GIFT_UNITS', '100000');
   vi.spyOn(transport, 'postProviderJson').mockImplementation(async () =>
     stream(text + done),
   );
@@ -119,6 +115,14 @@ beforeEach(async () => {
     await tx
       .insert(t.aiSubscription)
       .values({ userId: 'member', anchorAt: new Date(Date.now() - 86400000) });
+    await tx.insert(t.aiPromptSettings).values({ id: 1, revision: 1 });
+    await tx.insert(t.aiPromptTemplate).values(
+      AI_PROMPT_TASKS.map((task) => ({
+        task,
+        revision: 1,
+        template: `fixture ${task}`,
+      })),
+    );
   });
   app = createApp(undefined, { docsEnabled: false });
 });
@@ -250,7 +254,7 @@ it('可在关闭状态单独测试已存站点；不向上游转发自定义消�
     expect.any(AbortSignal),
   );
   expect(
-    await store.transaction((tx) => tx.select().from(t.aiRequest)),
+    await store.transaction((tx) => tx.select().from(t.aiWalletRequest)),
   ).toEqual([]);
 });
 
@@ -296,15 +300,15 @@ it('只有角色和心跳时按首字时限结束并关闭上游，等待期间�
   expect(response.destroyed).toBe(true);
 });
 
-const chatPath = '/api/v1/account/ai/chat';
-const message = () => ({
-  requestId: randomUUID(),
-  messages: [{ role: 'user', content: '测 试🙂' }],
-});
-const chat = (body: unknown = message(), owner = 'member') =>
-  call('POST', body, owner, chatPath);
-const billing = () => store.transaction((tx) => tx.select().from(t.aiRequest));
-const usagePath = '/api/admin/v1/ai-usage';
+const chatPath = '/api/v1/account/ai/tasks';
+const chat = () =>
+  call(
+    'POST',
+    { requestId: randomUUID(), task: 'summary', text: '测 试🙂' },
+    'member',
+    chatPath,
+  );
+const usagePath = '/api/v1/admin/ai-usage';
 const month = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 7);
 const usage = (owner = 'root', when = month) =>
   call('GET', undefined, owner, `${usagePath}?month=${when}`);
@@ -335,7 +339,6 @@ it('用量与成本仅限超管，校验月份、分值、历史站点和修订�
   expect(await (await usage()).json()).toMatchObject({
     data: {
       providers: [{ costFen: 125, revision: 1, tests: 2, calls: 2 }],
-      daily: [],
     },
   });
   expect((await cost(1, 0)).status).toBe(200);
@@ -349,27 +352,36 @@ it('用量与成本仅限超管，校验月份、分值、历史站点和修订�
     ),
   ).toHaveLength(3);
 });
-it('上海自然月按预留时间分组，月初包含、下月初排除，跨月结算不改变请求归属', async () => {
+it('钱包统计按上海自然月及预留时间归属', async () => {
   await enable();
-  await (await chat()).text();
-  const [row] = await billing();
-  if (!row) throw new Error('缺少结算请求');
-  for (const [instant, expected] of [
-    ['2024-01-31T15:59:59.999Z', null],
-    ['2024-01-31T16:00:00Z', '2024-02-01'],
-    ['2024-02-29T15:59:59.999Z', '2024-02-29'],
-    ['2024-02-29T16:00:00Z', null],
+  expect(await (await chat()).text()).toContain('"chargedUnits":4');
+  const path = '/api/v1/admin/ai-wallet-usage?month=2024-02';
+  expect((await call('GET', undefined, 'manager', path)).status).toBe(403);
+  for (const [instant, included] of [
+    ['2024-01-31T15:59:59.999Z', false],
+    ['2024-01-31T16:00:00Z', true],
+    ['2024-02-29T15:59:59.999Z', true],
+    ['2024-02-29T16:00:00Z', false],
   ] as const) {
     await store.transaction((tx) =>
-      tx
-        .update(t.aiRequest)
-        .set({ createdAt: new Date(instant) })
-        .where(eq(t.aiRequest.id, row.id)),
+      tx.update(t.aiWalletRequest).set({ createdAt: new Date(instant) }),
     );
-    expect(await (await usage('root', '2024-02')).json()).toMatchObject({
+    expect(await (await call('GET', undefined, 'root', path)).json()).toEqual({
       data: {
-        users: expected ? 1 : 0,
-        daily: expected ? [{ day: expected, chargedUnits: 9 }] : [],
+        month: '2024-02',
+        unitScale: 500,
+        categories: included
+          ? [
+              {
+                category: 'generation',
+                requests: 1,
+                settled: 1,
+                released: 0,
+                reserved: 0,
+                chargedUnits: 4,
+              },
+            ]
+          : [],
       },
     });
   }
@@ -393,17 +405,6 @@ it('生成按会员请求统计，站点重试逐次计数；站点删除后保�
   expect(report).toMatchObject({
     data: {
       month,
-      users: 1,
-      daily: [
-        {
-          requests: 1,
-          completed: 1,
-          failed: 0,
-          inputCharacters: 3,
-          outputCharacters: 1,
-          chargedUnits: 9,
-        },
-      ],
     },
   });
   expect(report).toHaveProperty(
@@ -427,7 +428,7 @@ it('生成按会员请求统计，站点重试逐次计数；站点删除后保�
   for (const sensitive of [secret, first.baseUrl, 'member', '测 试', '好'])
     expect(JSON.stringify(report)).not.toContain(sensitive);
   expect(await (await usage('root', '2000-01')).json()).toMatchObject({
-    data: { users: 0, daily: [], providers: [] },
+    data: { providers: [] },
   });
 });
 async function enable(options = {}) {
@@ -441,244 +442,3 @@ async function enable(options = {}) {
     ).status,
   ).toBe(200);
 }
-it('阅读任务只允许固定模板，平台指令不计入会员输入', async () => {
-  await enable();
-  expect((await chat({ ...message(), task: 'arbitrary' })).status).toBe(422);
-  const result = await (
-    await chat({ ...message(), task: 'summaryPart' })
-  ).text();
-  expect(result).toContain('"chargedUnits":9');
-  expect(
-    vi.mocked(transport.postProviderJson).mock.calls[0]?.[2].messages,
-  ).toEqual([
-    { role: 'system', content: expect.stringContaining('700') },
-    ...message().messages,
-  ]);
-});
-it('生成仅限有效 Pro+，拒绝客户端指定模型、价格、系统消息、过长输入和余额不足', async () => {
-  expect((await chat()).status).toBe(503);
-  await enable({ maxInput: 3 });
-  expect((await chat(message(), 'manager')).status).toBe(403);
-  expect((await chat(message(), 'unknown')).status).toBe(401);
-  for (const change of [
-    { model: 'other' },
-    { inputRate: 1 },
-    { messages: [{ role: 'system', content: 'a' }] },
-    { messages: [{ role: 'user', content: '1234' }] },
-  ])
-    expect((await chat({ ...message(), ...change })).status).toBe(422);
-  vi.stubEnv('AI_MONTHLY_POINTS', '1');
-  vi.stubEnv('AI_INPUT_POINTS_PER_1000_CHARS', '1000');
-  expect((await chat()).status).toBe(402);
-  expect(transport.postProviderJson).not.toHaveBeenCalled();
-  expect(await billing()).toEqual([]);
-});
-it('首字前切换一次，按后台价格和实际字数结算，重复编号不再调用，跳过冷却站点', async () => {
-  await enable({ inputRate: 5, outputRate: 9 });
-  const body = message();
-  const send = vi
-    .mocked(transport.postProviderJson)
-    .mockResolvedValueOnce(stream(secret, 429));
-  const result = await chat(body);
-  expect(result.headers.get('content-type')).toContain('text/event-stream');
-  const content = await result.text();
-  expect(content).toContain('event: delta\ndata: {"text":"好"}');
-  expect(content).toContain('event: done');
-  expect(content).toContain('"chargedUnits":24');
-  expect(content).toContain('"remainingUnits":99976');
-  expect(content).not.toContain(secret);
-  expect((await chat(body)).status).toBe(409);
-  expect(await billing()).toMatchObject([
-    {
-      state: 'settled',
-      chargedUnits: 24,
-      inputCharacters: 3,
-      outputCharacters: 1,
-    },
-  ]);
-  expect(
-    await (
-      await call('GET', undefined, 'member', '/api/v1/account/ai-points')
-    ).json(),
-  ).toMatchObject({
-    data: {
-      pricing: { inputUnitsPerCharacter: 5, outputUnitsPerCharacter: 9 },
-      period: { spentUnits: 24, reservedUnits: 0 },
-    },
-  });
-  await (await chat()).text();
-  expect(send.mock.calls.map((c) => c[2].model)).toEqual([
-    first.model,
-    second.model,
-    second.model,
-  ]);
-});
-it('无效输入不切换不冷却，密钥失效暂停，全部失败退还，单站测试成功恢复', async () => {
-  await enable();
-  const send = vi
-    .mocked(transport.postProviderJson)
-    .mockResolvedValueOnce(stream(secret, 400))
-    .mockResolvedValueOnce(stream(secret, 401))
-    .mockRejectedValueOnce(new Error(secret));
-  expect((await chat()).status).toBe(422);
-  const result = await chat();
-  expect(result.status).toBe(503);
-  expect(await result.text()).not.toContain(secret);
-  expect(await (await call()).json()).toMatchObject({
-    data: {
-      providers: [{ paused: true }, { cooldownUntil: expect.any(String) }],
-    },
-  });
-  expect(await billing()).toMatchObject([
-    { state: 'released' },
-    { state: 'released' },
-  ]);
-  expect((await chat()).status).toBe(503);
-  expect(send).toHaveBeenCalledTimes(3);
-  expect((await probe()).status).toBe(200);
-  expect(await (await call()).json()).toMatchObject({
-    data: { providers: [{ paused: false }, {}] },
-  });
-});
-it('429 明确返回余额耗尽时暂停，临时限流只冷却', async () => {
-  await enable();
-  vi.mocked(transport.postProviderJson).mockResolvedValueOnce(
-    stream(
-      JSON.stringify({
-        error: { code: 'insufficient_quota', message: secret },
-      }),
-      429,
-      'application/json',
-    ),
-  );
-  const result = await (await chat()).text();
-  expect(result).toContain('event: done');
-  expect(result).not.toContain(secret);
-  expect(await (await call()).json()).toMatchObject({
-    data: {
-      providers: [{ paused: true, cooldownUntil: null }, { paused: false }],
-    },
-  });
-});
-it('已经输出后断流不切站、不发送完成事件、释放预留', async () => {
-  await enable();
-  vi.mocked(transport.postProviderJson).mockResolvedValueOnce(stream(text));
-  const content = await (await chat()).text();
-  expect(content).toContain('event: delta');
-  expect(content).toContain('event: error');
-  expect(content).not.toContain('event: done');
-  expect(transport.postProviderJson).toHaveBeenCalledOnce();
-  expect(await billing()).toMatchObject([
-    { outcome: 'failed', chargedUnits: 0, state: 'released' },
-  ]);
-});
-it('截断超限回答按 Unicode 码点计费，空格不占字数', async () => {
-  await enable({ maxOutput: 2 });
-  vi.mocked(transport.postProviderJson).mockResolvedValueOnce(
-    stream(text.replace('好', '🙂 好呀') + done),
-  );
-  const content = await (await chat()).text();
-  expect(content).toContain('🙂 好');
-  expect(content).not.toContain('呀');
-  expect(content).toContain('"chargedUnits":12');
-  expect(content).toContain('"truncated":true');
-});
-it('首字实时可读，并发受限，取消时关闭上游并按已输出结算一次', async () => {
-  await enable({ concurrency: 1 });
-  const response = new IncomingMessage(new Socket());
-  response.statusCode = 200;
-  response.headers['content-type'] = 'text/event-stream';
-  response.push(Buffer.from(text));
-  vi.mocked(transport.postProviderJson).mockResolvedValueOnce(response);
-  const body = message();
-  const reader = (await chat(body)).body?.getReader();
-  if (!reader) throw new Error('缺少流式响应。');
-  expect(new TextDecoder().decode((await reader.read()).value)).toContain('好');
-  expect((await chat(body)).status).toBe(409);
-  expect((await chat()).status).toBe(429);
-  await reader.cancel();
-  await vi.waitFor(async () =>
-    expect(await billing()).toMatchObject([
-      { chargedUnits: 9, outcome: 'cancelled' },
-    ]),
-  );
-  expect(response.destroyed).toBe(true);
-  expect(await (await usage()).json()).toMatchObject({
-    data: {
-      daily: [{ requests: 1, cancelled: 1, chargedUnits: 9 }],
-      providers: [{ calls: 1, cancelled: 1, failed: 0 }],
-    },
-  });
-  expect(
-    await store.transaction((tx) => tx.select().from(t.aiLedger)),
-  ).toHaveLength(2);
-});
-it('首字前请求取消不切换、不扣点，重试原编号也不能再次发出', async () => {
-  await enable();
-  const abort = new AbortController();
-  const body = message();
-  const send = vi
-    .mocked(transport.postProviderJson)
-    .mockImplementationOnce(async (_url, _key, _body, signal) => {
-      abort.abort();
-      signal.throwIfAborted();
-      return stream(text + done);
-    });
-  const response = await app.handle(
-    new Request(`http://localhost${chatPath}`, {
-      method: 'POST',
-      headers: {
-        authorization: 'Bearer member-test',
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify(body),
-      signal: abort.signal,
-    }),
-  );
-  // Elysia 对已断开连接返回空占位响应，业务结果以原周期流水为准。
-  expect(await response.text()).toBe('');
-  expect(await billing()).toMatchObject([
-    { outcome: 'cancelled', state: 'released', chargedUnits: 0 },
-  ]);
-  expect((await chat(body)).status).toBe(409);
-  expect(send).toHaveBeenCalledOnce();
-});
-it('按实际历史消息计费，余额自动限制回答，忽略推理和用量块', async () => {
-  vi.stubEnv('AI_MONTHLY_POINTS', '1');
-  await enable({ inputRate: 100, outputRate: 200 });
-  const messages = [
-    { role: 'user', content: '甲' },
-    { role: 'assistant', content: '乙' },
-    { role: 'user', content: '丙 丁' },
-  ];
-  const send = vi
-    .mocked(transport.postProviderJson)
-    .mockResolvedValueOnce(
-      stream(
-        `data: {"choices":[{"delta":{"reasoning_content":"${secret}"}}]}\n\n${text}data: {"choices":[],"usage":{"completion_tokens":222}}\n\n${done}`,
-      ),
-    );
-  const content = await (await chat({ ...message(), messages })).text();
-  expect(content).not.toContain(secret);
-  expect(content).toContain('"chargedUnits":600');
-  expect(send.mock.calls[0]?.[2]).toMatchObject({ messages, max_tokens: 3 });
-  expect(await billing()).toMatchObject([
-    { inputCharacters: 4, outputCharacters: 1, outputLimit: 3 },
-  ]);
-});
-it('维护任务幂等回收异常退出遗留的预留', async () => {
-  await reserveAiPoints(
-    'Bearer member-test',
-    { requestId: randomUUID(), inputText: '示例', maxOutputCharacters: 10 },
-    { now: new Date(Date.now() - 600000) },
-  );
-  const maintenance = new StorageMaintenance(store);
-  await maintenance.runOnce();
-  await maintenance.runOnce();
-  expect(await billing()).toMatchObject([
-    { state: 'released', chargedUnits: 0 },
-  ]);
-  expect(
-    await store.transaction((tx) => tx.select().from(t.aiLedger)),
-  ).toHaveLength(2);
-});

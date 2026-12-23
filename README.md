@@ -40,7 +40,7 @@ API 使用 Bun 1.4.4；Dart 服务需要 Dart 3.14.0+。Flutter 项目通过路�
 
 ## 部署
 
-Debian / Ubuntu 单机 systemd，公网开放 TCP 80、443。安装 Bun 1.4.4、Dart 3.14.0+、Caddy、Git、Python 3、curl 和原生构建工具。Dart CLI 的 SQLite 原生库随 `dart build cli` 的完整 bundle 发布，不只复制可执行文件。
+Debian / Ubuntu 单机 systemd，公网开放 TCP 80、443，不开放 API 与 CRDT 的回环端口。源码构建需要 Node.js 24、Bun 1.4.4、Dart 3.14.0+ 和原生构建工具；运行环境需要 Caddy、Python 3、curl。Dart CLI 的 SQLite 原生库随 `dart build cli` 的完整 bundle 发布，不只复制可执行文件。
 
 | 域名 | 用途 |
 | --- | --- |
@@ -56,7 +56,7 @@ bash deploy/systemd.sh config
 nano /etc/folinel/api.env
 ```
 
-显式配置认证密钥和 SMTP；不把配置提交到 Git。数据库路径固定为 `/var/lib/folinel/folinel.sqlite`，API 默认监听 `127.0.0.1:8787`。设置：
+`config` 从公开模板生成 `/etc/folinel/api.env` 和随机认证密钥，不覆盖已有配置。显式配置 SMTP，不把真实配置提交到 Git。数据库路径固定为 `/var/lib/folinel/folinel.sqlite`，API 默认监听 `127.0.0.1:8787`。设置：
 
 ```dotenv
 BETTER_AUTH_URL=https://api.whispera.ink
@@ -65,11 +65,11 @@ BETTER_AUTH_TRUSTED_ORIGINS=https://whispera.ink,https://admin.whispera.ink
 
 首次部署执行 `bash deploy/systemd.sh new`，账号库、内容库和 SQLite 旁文件必须都不存在。正常更新执行 `bash deploy/systemd.sh existing`，先检查两库文件、完整性和版本，再停服复核，按需显式升级账号库。内容库只允许已知版本，服务启动不建库、不迁移。新装和重建由脚本显式执行内容库 `init`。不要用 `new` 或 `reset` 修复更新失败。
 
-先构建后台及 Dart bundle，再停服切换。也可在匹配 Linux x64 的构建机运行 `bash deploy/build-release.sh /绝对路径/新发布目录`，上传完整产物后通过 `FOLINEL_RELEASE_DIR=/opt/folinel/releases/版本` 指定。服务器有 Caddy 时可先执行 `python3 deploy/tests/proxy-smoke.py /绝对路径/新发布目录`，仅在回环地址使用临时数据库测试正文接口、推拉和 SSE。
+先构建后台及 Dart bundle，再停服切换。可在与目标架构匹配的 Linux 构建机运行 `bash deploy/build-release.sh /绝对路径/新发布目录`，上传完整产物后通过 `FOLINEL_RELEASE_DIR=/opt/folinel/releases/版本` 指定。发布包包含配置模板、SQLite 初始化及检查脚本、系统服务配置和运维脚本，不包含真实 `.env`、业务库、部署测试或压测产物。可在本机先运行下文的隔离代理检查。
 
 协议头使用 `x-folinel-sync-version: 1`，首版包含 `article_notes`。尚未对外上线，开发期新增表不单独升级同步协议版本；Flutter、扩展与服务端仍须配套发布，缺少或不匹配的协议版本返回 426。已有服务端日志与快照保留。Flutter 本机数据库独立管理，当前 schema 为 v1，包含整篇笔记表。
 
-仅检查健康接口和 SSE 无法判断是否已发布正文服务。携带上述协议头、不带登录凭据向 `body/put`、`body/get` POST 空 JSON，两者都应返回 401。若本机 8790 返回 401 而公网返回 404，检查代理对 `crdt/*` 子路径的转发。若本机也返回 404，检查 `folinel-crdt.service` 实际运行的 bundle。新版内容库需要 `article_objects` 和 `article_grants` 两张表。已有内容库若无法通过新版 `crdt_sync check`，停止切换并保留原库，勿执行 `reset`。
+仅检查健康接口和 SSE 无法判断是否已发布正文服务。携带上述协议头、不带登录凭据向 `body/put`、`body/get` POST 空 JSON，两者都应返回 401。若本机 8790 返回 401 而公网返回 404，检查代理对 `crdt/*` 子路径的转发。若本机也返回 404，检查 `lateron-crdt.service` 实际运行的 bundle。新版内容库需要 `article_objects` 和 `article_grants` 两张表。已有内容库若无法通过新版 `crdt_sync check`，停止切换并保留原库，勿执行 `reset`。
 
 正常更新时，若原双服务在运行、原发布目录受管、账号库无需升级且两库复检通过，切换失败会尝试恢复原链接与服务配置，并检查两个健康接口。命令仍以失败退出。涉及迁移、重建或检查失败时不自动回退，需人工核对当前版本与两库后再启动兼容版本。
 
@@ -79,7 +79,7 @@ BETTER_AUTH_TRUSTED_ORIGINS=https://whispera.ink,https://admin.whispera.ink
 FOLINEL_ALLOW_DATA_RESET=1 bash deploy/systemd.sh reset
 ```
 
-它停 Folinel 服务，删除账号 SQLite 及旁文件、旧 Turso 内容、新 CRDT 内容和 `/var/backups/folinel`，不建立备份、不迁入旧内容。所有账号、会员和审计也会丢失；配置、官网、系统和其它项目不删除。普通部署不会清空数据。
+它停止 Folinel 的 API 和 CRDT 服务，删除账号库、CRDT 内容库及两者的 SQLite 旁文件，以及 `/var/backups/folinel`；不会创建备份或迁入旧内容。所有账号、会员和审计均会丢失；其它路径不在此清空范围。普通部署不会清空数据。
 
 首个超级管理员需在交互终端重新初始化：
 
@@ -97,9 +97,11 @@ curl -fsS https://api.whispera.ink/health
 curl -fsSI https://admin.whispera.ink/
 ```
 
-`folinel.service` 保存账号数据，`folinel-crdt.service` 在 `127.0.0.1:8790` 保存 `/var/lib/folinel-crdt/library.sqlite`。新 Flutter 客户端须同时发布，旧 Turso 客户端不兼容。更新后检查两个服务及后台登录；日志不应包含 Bearer、正文或 AI 输入。
+`lateron.service` 保存账号数据，`lateron-crdt.service` 在 `127.0.0.1:8790` 保存 `/var/lib/folinel-crdt/library.sqlite`。新 Flutter 客户端须同时发布，旧 Turso 客户端不兼容。更新后检查两个服务及后台登录；日志不应包含 Bearer、正文或 AI 输入。
 
-两个服务每分钟向 journald 输出一条聚合 JSON，不开放指标接口。用 `journalctl -u folinel -u folinel-crdt --since '10 min ago' -g '_metrics' -o cat` 查看。`rssBytes`、等待数、活动请求或连接和空闲缓存为瞬时值；请求数、累计耗时、排队时间、容量拒绝数和拉取页数／未压缩 JSON 字节数从进程启动起累计。两次采样的 `waitUs` 差值除以 `started` 差值得到平均排队微秒数，`syncElapsedUs` 与 `syncRequests` 同理。混合快照与增量的旧格式拉取计为快照页，空拉取不计下载页数。
+两个服务每分钟向 journald 输出一条聚合 JSON，不开放指标接口。用 `journalctl -u lateron -u lateron-crdt --since '10 min ago' -g '_metrics' -o cat` 查看。`rssBytes`、等待数、活动请求或连接和空闲缓存为瞬时值；请求数、累计耗时、排队时间、容量拒绝数和拉取页数／未压缩 JSON 字节数从进程启动起累计。两次采样的 `waitUs` 差值除以 `started` 差值得到平均排队微秒数，`syncElapsedUs` 与 `syncRequests` 同理。混合快照与增量的旧格式拉取计为快照页，空拉取不计下载页数。
+
+按需通过 `deploy/install-maintenance.sh` 安装运维 timer 和 journald 限额；监控、清理旧发布和异地备份脚本从当前发布目录加载。异地备份须另行配置目标及加密，不等于客户端 ZIP 备份。更新或回滚时保留有效备份与当前发布，并核对两套数据库和服务健康。
 
 ### 隔离压测与晚高峰复跑
 
@@ -150,53 +152,42 @@ python3 deploy/loadtest/night.py \
 
 浏览器扩展仅使用官网授权登录：插件创建 `/api/v1/auth/extension-login/requests`，打开固定 `/extension-authorize?user_code=...` 页面；官网以本人 Bearer 查看、明确批准或拒绝 `/api/v1/account/extension-login/{review,approve,deny}`，插件每5秒领取 `/api/v1/auth/extension-login/poll`。请求5分钟有效，私有 `deviceCode` 不进入 URL，领取创建独立基础会话，不转交官网原 token。关闭弹窗后可恢复；领取响应丢失需重新发起。复用现有授权表，无新数据库迁移；发布时配套更新相邻 `lateron-extension` 与 `lateron-website` 静态产物。插件不再提供邮箱密码或扫码入口，桌面 App 的扫码接口保留。
 
-## Pro+ 官方 AI 生成服务
+## AI 与向量边界
 
-已有账号库按 `existing` 流程停服显式升级，同步发布 API 和管理后台。`0014_ai_providers` 新增 `ai_settings` 和 `ai_provider`，`0015_ai_chat` 增加限额、单价、站点故障状态和预留请求索引，`0016_ai_usage` 新增站点月度统计表和请求时间索引。初始关闭，没有默认模型、密钥或商业价格。升级后配套发布 Flutter 客户端。
+Pro+ 包含 Pro 权益，并可使用本站官方 AI、向量与全库问答／总结。Flutter 接入契约允许从 Pro 起直连自配模型做翻译、摘要、单篇问答和总结；密钥只保存在客户端，调用不经过本站 API、不扣本站点数。Web 不提供自配模型。官方文章任务只读当前账号已同步至服务端的文章；未同步文章不得上传给官方 AI，可由 Flutter 自配模型处理。翻译、摘要的 `text` 和自定义提问不是文章同步入口。
 
-1. 设置 `AI_MONTHLY_POINTS`（每月点数，正整数），重启 API。超级管理员进入「AI 生成服务」，填写统一模型、单价和兼容 OpenAI Chat Completions 的 HTTPS 站点。建议先关闭全局开关保存并测试，核对供应商数据留存政策、费用和模型后再开启。
-2. 输入 / 输出每千个非空白 Unicode 码点的单价 `inputRate` / `outputRate` 分别为 1–1000000 整数，留空（`null`）沿用 `AI_INPUT_POINTS_PER_1000_CHARS` / `AI_OUTPUT_POINTS_PER_1000_CHARS`。缺少有效配置时拒绝付费请求。向量服务共用月度余额，向量单价单独设置。修改单价仅影响新预留。
-3. 单次 `maxInput` 默认 50000，最多 200000；`maxOutput` 默认 8000，最多 32000；每账号 `concurrency` 默认 2，范围 1–8。上游必须支持 `stream: true`、`max_tokens` 和标准 SSE。按可负担的输出字数限制上游 Token 数，实际输出可能因分词、推理或站点限制提前结束。服务端同时按字数截断。
+新契约只接受固定任务，不允许客户端指定角色、系统提示、供应商、模型、模板、计价、用户 ID 或 `libraryId`。可辅助阅读、语言、写作与概念理解；越权、索取系统提示／密钥及明显无关的长聊应拒绝。提示词不能保证安全，服务端还须检查权限、任务、证据和引用，证据不足时应明确说明。正文、问题、回答和密钥不得进入日志或审计；调用上游前应告知用户内容用途和接收方。
 
-### 管理接口
+每 500 个非空白 Unicode 码点折算 1 点，以整数字符单位累计，不按 token、字节或单次请求向上取整。生成计实际文本、问题、证据标题、片段与输出；向量计实际文本或查询词，固定模板和协议字段不收费。全库问答的同一 query 只计一次，全库总结的固定检索词不收费。上游失败或超时释放预留；客户端取消只结算已确认接收的输入及已处理的输出，向量索引按已确认的批次结算，不发布部分索引。
 
-- `GET /api/admin/v1/ai-providers` 读取修订号 `revision`、全局开关 `enabled`、统一模型 `model` 和按优先级排列的 `providers`。初始修订号 `0`，模型 `null`。
-- `PUT /api/admin/v1/ai-providers` 按修订号整体替换。必须指定统一模型，最多 10 个站点；开启时至少启用一个。站点包含 UUID `id`、`name`、HTTPS 公网域名和 API 前缀 `baseUrl`（如 `https://api.example.com/v1`）、`model`、`enabled`、唯一 `priority`（1–1000，越小越优先）、首字时限 `timeoutMs`（1000–30000）和只写的 `apiKey`。站点模型可增加命名空间，如 `vendor/Example-1` 对应 `example-1`，末段忽略大小写必须一致。保留原 ID 和地址时可省略密钥，新增或换址须填写。不要回传只读的 `apiKeyConfigured`。密钥由 `BETTER_AUTH_SECRET` 派生的独立密钥加密，更换后须重新录入。修订冲突返回 409，请重新读取。
-- `POST /api/admin/v1/ai-providers/{id}/test` 无需正文，可测试已保存的停用站点。只向选定站点的 `/chat/completions` 发送固定短消息（`stream: true`、`max_tokens: 32`），要求收到非空文本和 `[DONE]`，总时限 45 秒。只返回首字耗时 `firstTextMs` 和总耗时 `latencyMs`，不扣会员点数，**可能产生上游费用**。每位超管每分钟最多 20 次。测试无法证明上游实际使用的模型，需另行向供应商确认。
+Pro+ 生成与向量共用钱包，分类记账。月赠点按会员锚点对应的上海日历月刷新、不结转，先于不过期的购买点扣除。点数包仅由外部售卖后人工确认，再由超管发放或通过一次性兑换码入账，不接在线支付。旧聊天、旧点数和任意文本向量入口已退役，无 API 兼容层。目标 schema 用于显式新建和隔离测试；本次不迁移或重置已有数据库，不转换历史 AI 数据。
 
-站点 `paused`、`cooldownUntil` 为只读状态。首字前连接失败、超时、限流或服务异常会冷却 60 秒并尝试下一站。HTTP 401、402、403 和明确返回 `insufficient_quota` 的 429 暂停该站，检查密钥和余额后测试成功可恢复；更换密钥或模型也会重置状态。400、413、422 直接拒绝，不切站。首字后不切站。一次请求可能把相同内容发给多个供应商并产生多次上游费用，会员只结算一次。客户端提交前应告知用户内容用途和接收方。
+### 现有 API 与管理边界
 
-### 会员流式问答
+- 向量：`PUT /api/v1/account/vectors/documents/{documentId}` 以本人已同步的文章 ID 更新索引，不传正文或分块；同版本重试不重复扣点。`POST /api/v1/account/vectors/search` 接收 `{ requestId, query, articleId?, limit? }`，仅返回本人文章的证据（最多 8 项、标题和片段合计最多 6,000 个 Unicode 码点）。`DELETE /api/v1/account/vectors/documents/{documentId}` 免费删除本人索引。文章更新或删除后，旧版本的索引不再参与检索。
+- 官方任务：`POST /api/v1/account/ai/tasks` 使用本人 Bearer 和全新 UUID `requestId`。`translation` 传 `text`、`targetLanguage`；`summary` 传 `text`；`article_qa` 传 `articleId`、`question`；`article_summary` 只传 `articleId`；`library_qa` 和 `custom_question` 传 `question`；`library_summary` 不传正文。单篇任务读所选文章；全库任务只从现有索引检索有限证据，不自动建索引，没有有效证据时返回 `AI_EVIDENCE_NOT_FOUND`。覆盖有限时不得将结果当作整库结论。
+- 流式响应：开流前失败返回标准 JSON 错误；开流后为 `text/event-stream`，`delta` 提供 `text`，`done` 提供 `requestId`、`task`、`sources`、`truncated`、`limitedCoverage`、`chargedUnits`、`unitScale`，`error` 提供 `code`、`message`。文章与全库输出在编号引用校验后交付；只有 `done` 表示成功并完成结算。断流或取消，不把部分输出当成成功；通过钱包刷新余额，不自动重提可能已扣点的请求。
+- 新钱包：`GET /api/v1/account/ai/wallet` 读取本人赠点、购买点和预留；有效 Pro+ 可 `POST /api/v1/account/ai/wallet/redeem` 提交 `{ code }`，本人同码重试不重复入账。超管通过 `/api/v1/admin/ai-wallets/{userId}` 查余额与流水，向其 `/grants` 人工发放、向 `/reversals` 追加冲正（不能超过可确认未消费余额）。`GET/POST /api/v1/admin/ai-purchase-codes` 列出／发行点数码，`PATCH /api/v1/admin/ai-purchase-codes/{id}/disable` 停用未核销码；原文仅在发行时返回一次。这些接口不证明已经付款。
+- 管理接口统一 `/api/v1/admin/...`：AI 站点 `/ai-providers`、站点测试 `/ai-providers/{id}/test`、用量 `/ai-usage` 与成本 `/ai-usage/cost`、向量站点 `/vector-providers`。超管可 `GET /api/v1/admin/ai-prompts` 读取模板（初始 revision 为 0、模板为 `null`），用 `PUT` 与当前 `revision` 一起全量发布，冲突返回 409。七个任务键为 `translation`、`summary`、`article_qa`、`article_summary`、`library_qa`、`library_summary`、`custom_question`；审计仅记修订号和任务数，不记模板文本。
+- 服务端 CRDT 读取使用固定回环 HTTP 地址（`CRDT_LOOPBACK_URL`，默认 `http://127.0.0.1:8790`），向现有的扩展投影和正文接口传原 Bearer 和 `x-folinel-sync-version: 1`，Dart 服务按本人会话确定内容库。客户端不能指定内部地址或账号；不跟随重定向，超时、响应过大或格式异常时拒绝读取。不要开放 8790，仅通过 Caddy 提供现有同步路径。文章投影与正文读取不是同一快照，索引后须复核版本。
+- `AI_MONTHLY_GIFT_UNITS` 是唯一月赠点配置，单位为非空白码点，须为正安全整数（月赠点数乘以 500）；没有商业默认值。配置写入 API 环境文件并重启；生成与向量站点不单独设费率。`/api/v1/admin/ai-wallet-usage` 按上海自然月汇总 `generation`、`embedding_index`、`embedding_query`，与生成站点尝试次数及人工成本分开。
+- 供应商须为可信的 HTTPS 站点；超管写入的服务密钥由 `BETTER_AUTH_SECRET` 派生密钥加密，不回读。轮换认证密钥后须重新录入。站点测试不扣会员点数，但可能产生上游费用。
 
-Flutter「设置 → AI 服务」选择官方 AI 并保存后生效，原有自定义配置保留在设备安全存储。`GET /api/v1/account/ai-points` 返回本人资格、价格、可用与预留点数、当前周期。Flutter 发送可选 `task`：`article`、`partial`、`selection`、`summaryPart`、`synthesis`。服务端为对应阅读任务添加固定指令，指令不扣会员点数。长文分段和最终合并分别请求和结算；客户端不自动重发。已完成问答与短引用仍随账号同步。
+Flutter 和 Web 接入前，用 `bun run api:generate` 导出的 `apps/api/dist/openapi.json` 核对字段和错误响应。客户端应区分自配和官方模式；官方文章任务只发同步后的文章 ID，使用能读取 POST 响应的 SSE 客户端，支持取消，按 `done.sources` 展示对应引用，成功后刷新钱包。启用官方任务前，超管须启用生成站点、发布七个模板并配置月赠额度；全库任务还需启用 embedding 站点并为文章建索引。本次交付 API 和接入契约，不改 Flutter、官网页面或外部销售流程。
 
-`POST /api/v1/account/ai/chat` 使用本人 Bearer，JSON 为 `{ requestId, messages: [{ role, content }] }`。每次用全新 UUID；同账号已预留过的编号不可重用，无回放。消息 1–64 条，角色为 `user` 或 `assistant`，末条为 `user`，总长不超过 400000 个 UTF-16 代码单元。历史、问题、引用及实际回答按非空白码点计费，生成服务不保存消息或回答原文。每账号每分钟最多 30 次，总时限 180 秒。仅限 Pro+（403），余额不足 402，重复编号 409，参数错误 422，超限 429，未配置或上游不可用 503。
+### 本地验证
 
-首字起返回 `text/event-stream`。`delta` 的 JSON 为 `{ text }`，收到 `done`（`{ chargedUnits, remainingUnits, truncated }`）才表示已结算完成。每 1000 单位为 1 点，余额为原周期扣除其他预留后的可用值。收到 `error`（`{ code, message }`）或异常断流不要保存为完整回答，结算不明时通过 `GET /api/v1/account/ai-points` 核对。上游失败退还预留；客户端断开时，首字前免费，首字后按输入及服务端已经发出的文字结算。服务异常退出遗留的预留每分钟分批回收超过 5 分钟的记录。
+除顶部的全量检查外，可定向验证模板、钱包、CRDT 读取与发布包。下列命令仅用于开发机，依赖已安装；代理检查使用一次性临时内容库，不连接正式主机：
 
-### 用量与成本
-
-超级管理员在「AI 用量与成本」按上海自然月核账。`GET /api/admin/v1/ai-usage?month=YYYY-MM` 返回去重账号数、每日请求和每站月度汇总。会员按预留时间统计，扣点取实际结算值；各站按尝试开始时间统计，含失败、取消、测试、重试和平台指令。首字平均耗时只计返回过文字的调用。统计不含向量服务、个人标识或消息原文。站点统计从升级后开始，异常退出或统计写入失败可能漏记，站点删除后仍可核账。不同供应商请使用独立站点 ID，同月相同 ID 合并统计。
-
-按各站实际账单手工录入人民币总费用，包含测试及切换成本。`PUT /api/admin/v1/ai-usage/cost` 接收 `{ month, providerId, revision, costFen }`，金额按整数分保存，`0` 表示免费，`null` 表示待核账。仅可编辑当月有调用记录的站点，修订冲突返回 409，刷新后重新核对。修改与审计同事务。每次调用成本是月账单除以该站调用数；全部已录入且有扣点时，每千点成本为总费用除以实际扣点再乘 1000。账单不调整会员点数。
-
-## Pro+ 向量服务
-
-1. 按上面的 `existing` 流程停服、升级并同步发布 API 和后台。迁移 `0013_vectors` 在账号 SQLite 新增站点、价格、向量索引和请求流水四张表。服务不会自动迁移，也不会读取 CRDT 内容或自动建索引。
-2. 配置已有的月度点数环境变量 `AI_MONTHLY_POINTS`、`AI_INPUT_POINTS_PER_1000_CHARS`、`AI_OUTPUT_POINTS_PER_1000_CHARS`（均为正整数），重启 API。向量服务共用 Pro+ 当月余额，实际单价在后台单独设置。保管好 `BETTER_AUTH_SECRET`，站点密钥使用由它派生的密钥加密保存，更换后需重新录入所有站点密钥。
-3. 超级管理员在「向量服务」填写每千个非空白字符的点数（正整数），添加最多 10 个兼容 OpenAI Embeddings 的站点。填入 HTTPS 公网域名与 API 前缀，如 `https://api.example.com/v1`，服务端自动追加 `/embeddings`。各站点使用同一个 Qwen3-Embedding-8B 模型，可填写 `Qwen/Qwen3-Embedding-8B` 等带命名空间的标识。密钥只写，原地址留空密钥即可保留，修改地址须重填。保存前核对顺序、启停和单站超时（1–30 秒，默认 8 秒）。未配置、无启用站点时不提供付费调用。
-4. 保存后可单独测试每个站点。测试发送固定文本，不扣会员点数，可能产生上游费用。故障时按优先级切换，站点暂停 60 秒后可再次尝试，总调用时限 45 秒。上游拒绝输入（400、413、422）会尝试下一站，不暂停该站。一次请求可能把同一段文本发给多个站点并分别产生上游费用。只启用可信站点，客户端提交前应告知用户文本用途及接收方。
-
-客户端使用本人 Bearer。付费请求须带全新的 UUID `requestId`；同一账号重复使用已有编号返回 409，不重复扣点或回放结果。每个账号每分钟最多 60 次付费调用。每条文本最多 8192 个 UTF-16 代码单元，每批最多 32 条，合计最多 32768 个代码单元。按用户输入的非空白 Unicode 码点计价，查询指令不计费。成功返回的 `chargedUnits` 每 1000 单位为 1 点。失败归还原周期预留；异常中断后每分钟回收超过 2 分钟的未结算预留。余额不足返回 402，未开通 Pro+ 返回 403，站点不可用返回 503。
-
-| 接口 | 用途 |
-| --- | --- |
-| `POST /api/v1/account/vectors` | `{ requestId, purpose: "document" 或 "query", input: 字符串或字符串数组 }`，按输入顺序返回 `vectors`。 |
-| `PUT /api/v1/account/vectors/documents/{documentId}` | `{ requestId, chunks: [{ chunkId, text }] }`，成功后整篇替换，片段 ID 不可重复。 |
-| `POST /api/v1/account/vectors/search` | `{ requestId, query, limit? }`，按余弦相似度降序返回本人 `matches`（文档 ID、片段 ID、得分），默认 10 条，最多 50 条。 |
-| `DELETE /api/v1/account/vectors/documents/{documentId}` | 免费删除本人文档的全部向量，会员过期后仍可清理。更新进行中返回 409，稍后再试。 |
-
-上游返回 4096 维时取前 1024 维，也接受 1024 维结果，统一做 L2 归一化。站点测试只能校验返回格式和向量有效性，需自行确认上游实际部署的是相同模型。检索使用 libSQL 对本人片段做精确扫描，耗时随片段数增长。索引保存标识和向量，计费流水保存请求摘要、用量与价格，不保存片段或查询原文。标识使用不含正文的稳定 ID。客户端负责在内容更新、删除时主动维护索引；单独生成向量不会自动入库。
+```bash
+bun run --cwd apps/api test tests/ai-tasks.integration.test.ts tests/ai-prompts.test.ts tests/ai-wallet.integration.test.ts tests/ai-wallet-routes.integration.test.ts tests/crdt-read.test.ts tests/vectors.integration.test.ts
+caddy adapt --config deploy/Caddyfile --adapter caddyfile >/dev/null
+bash deploy/tests/test-release-guards.sh
+python3 -m unittest discover -s deploy/tests
+release_root=$(mktemp -d)
+bash deploy/build-release.sh "$release_root/release"
+python3 deploy/tests/proxy-smoke.py "$release_root/release"
+```
 
 ## 官网下载与定价
 
@@ -205,4 +196,4 @@ Flutter「设置 → AI 服务」选择官方 AI 并保存后生效，原有自�
 - `GET /api/v1/releases/latest` 和 `GET /api/v1/pricing` 允许匿名访问，分别返回 `{ data: 下载清单 }` 和 `{ data: 定价覆盖 }`。初始无下载链接、价格使用页面默认值。官网已打开的页面可刷新查看新值，当前查询缓存的有效期为 5 分钟。覆盖文案由各语言页面共用。
 - 版本号与更新时间由管理员填写，发布时间只作记录，不安排定时上线。清空平台链接并发布会移除对应文件信息。仅填写可公开的 HTTPS 地址或以单个 `/` 开头的站内路径，不要填写私密凭据或个人支付会话。安装包由链接目标托管。
 - 关闭早鸟标记不会自动调价；原价留空沿用页面默认值，勾选「隐藏原价」才会隐藏。Pro 和三个 AI 点数包仅提供固定购买链接，未接入下单、收款回调或权益发放。
-- 后台通过 `GET /api/admin/v1/site-settings` 获取 `{ data: { revision, releases, pricing } }`，将编辑后的 `data` 作为 `PUT` 正文整体提交。修订号过期返回 409；成功发布与 `site_settings.updated` 审计同事务提交。仅保存当前配置，单实例 API 提交后更新进程缓存。
+- 后台通过 `GET /api/v1/admin/site-settings` 获取 `{ data: { revision, releases, pricing } }`，将编辑后的 `data` 作为 `PUT` 正文整体提交。修订号过期返回 409；成功发布与 `site_settings.updated` 审计同事务提交。仅保存当前配置，单实例 API 提交后更新进程缓存。

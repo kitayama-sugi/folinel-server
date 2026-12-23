@@ -15,7 +15,7 @@ let runtimeDir: string;
 let store: Awaited<ReturnType<typeof openSqliteStore>>;
 let app: ReturnType<typeof createApp>;
 
-const BASE = '/api/admin/v1/ops/metrics';
+const BASE = '/api/v1/admin/ops/metrics';
 
 function call(owner: string | null = 'root', url = BASE) {
   const headers: Record<string, string> = {};
@@ -165,7 +165,7 @@ afterEach(async () => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-describe('全维度资源占用监控 API（/api/admin/v1/ops/metrics）', () => {
+describe('全维度资源占用监控 API（/api/v1/admin/ops/metrics）', () => {
   it('仅允许 super_admin 访问，且缺失历史文件时优雅返回 available=false', async () => {
     expect((await call(null)).status).toBe(401);
     expect((await call('user')).status).toBe(403);
@@ -224,7 +224,7 @@ describe('全维度资源占用监控 API（/api/admin/v1/ops/metrics）', () =>
           alerts: [],
           point: raw1m[raw1m.length - 1],
           services: {
-            'folinel.service': {
+            'lateron.service': {
               activeState: 'active',
               mainPid: 1001,
               rssBytes: 120_000_000,

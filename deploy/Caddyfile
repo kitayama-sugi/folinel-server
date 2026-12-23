@@ -1,3 +1,22 @@
+# 生产访问日志不记录请求或响应头，也不保留 URL 查询串。
+(folinel_access_log) {
+	log {
+		output file /var/log/caddy/folinel-access.log {
+			roll_size 50MiB
+			roll_keep 5
+			roll_keep_for 168h
+		}
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				resp_headers delete
+				request>uri regexp \?.* ""
+			}
+		}
+	}
+}
+
 # API 与两个同源代理共享压缩规则；SSE 直接转发。
 (folinel_api) {
 	@crdt path /api/v1/account/library/crdt /api/v1/account/library/crdt/*
@@ -26,42 +45,14 @@
 }
 
 api.whispera.ink {
-	log {
-		output file /var/log/caddy/folinel-access.log {
-			roll_size 50MiB
-			roll_keep 5
-			roll_keep_for 168h
-		}
-		format filter {
-			wrap json
-			fields {
-				request>headers delete
-				resp_headers delete
-				request>uri regexp \?.* ""
-			}
-		}
-	}
+	import folinel_access_log
 	handle {
 		import folinel_api
 	}
 }
 
 admin.whispera.ink {
-	log {
-		output file /var/log/caddy/folinel-access.log {
-			roll_size 50MiB
-			roll_keep 5
-			roll_keep_for 168h
-		}
-		format filter {
-			wrap json
-			fields {
-				request>headers delete
-				resp_headers delete
-				request>uri regexp \?.* ""
-			}
-		}
-	}
+	import folinel_access_log
 	@backend path /api /api/*
 	handle @backend {
 		import folinel_api
@@ -73,21 +64,7 @@ admin.whispera.ink {
 }
 
 whispera.ink {
-	log {
-		output file /var/log/caddy/folinel-access.log {
-			roll_size 50MiB
-			roll_keep 5
-			roll_keep_for 168h
-		}
-		format filter {
-			wrap json
-			fields {
-				request>headers delete
-				resp_headers delete
-				request>uri regexp \?.* ""
-			}
-		}
-	}
+	import folinel_access_log
 	# 账号服务与内容同步；其余路径由官网独立发布。
 	@legacyApi path /api /api/* /health
 	handle @legacyApi {
@@ -95,6 +72,7 @@ whispera.ink {
 	}
 	handle {
 		root * /srv/folinel/site
+		try_files {path}/index.html {path}
 		file_server
 	}
 }

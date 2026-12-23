@@ -1,10 +1,11 @@
 import { APIError } from 'better-auth/api';
 import { and, eq, ne, sql } from 'drizzle-orm';
-import { RateLimiterMemory, RateLimiterRes } from 'rate-limiter-flexible';
+import { RateLimiterMemory } from 'rate-limiter-flexible';
 import { z } from 'zod';
 import type { Database } from '../db/sqlite/runtime';
 import { db } from '../db/sqlite/runtime';
 import { auditEvent, session, user } from '../db/sqlite/schema';
+import { tryConsumeRateLimit } from '../libs/rate-limit';
 import { createTransactionAuth, EMAIL_OTP_ALLOWED_ATTEMPTS } from './config';
 import {
   assertEmailChangeSession,
@@ -126,16 +127,12 @@ export async function confirmEmailChange(
           actor.id,
         );
 
-        try {
-          await emailChangeConfirmLimiter.consume(actor.id);
-        } catch (error) {
-          if (error instanceof RateLimiterRes) {
-            throw new ConfirmationRejected(
-              'limited',
-              Math.max(1, Math.ceil(error.msBeforeNext / 1_000)),
-            );
-          }
-          throw error;
+        const retryAfter = await tryConsumeRateLimit(
+          emailChangeConfirmLimiter,
+          actor.id,
+        );
+        if (retryAfter !== null) {
+          throw new ConfirmationRejected('limited', retryAfter);
         }
         const context = await scoped.$context;
         if (newEmail === actor.email.toLowerCase())

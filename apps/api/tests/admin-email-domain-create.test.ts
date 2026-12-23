@@ -5,7 +5,7 @@ import { adminSessionAuth } from '../src/plugins/admin-access';
 import { sqliteDriver } from './helpers/sqlite-driver';
 
 const app = createApp(undefined, { docsEnabled: false });
-const endpoint = 'http://localhost/api/admin/v1/blocked-email-domains';
+const endpoint = 'http://localhost/api/v1/admin/blocked-email-domains';
 const bearerHeaders = { authorization: 'Bearer test-token' };
 type Session = NonNullable<Awaited<ReturnType<typeof auth.api.getSession>>>;
 

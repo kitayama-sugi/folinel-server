@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { RateLimiterMemory, RateLimiterRes } from 'rate-limiter-flexible';
+import { RateLimiterMemory } from 'rate-limiter-flexible';
 import { createTransactionAuth } from '../../auth/config';
 import {
   AccessRejected,
@@ -12,6 +12,7 @@ import {
 import type { SqliteTransaction } from '../../db/sqlite/client';
 import type { Database } from '../../db/sqlite/runtime';
 import { session, user } from '../../db/sqlite/schema';
+import { tryConsumeRateLimit } from '../../libs/rate-limit';
 
 export type MembershipDatabase = Database;
 export type MembershipFailureStatus =
@@ -62,15 +63,9 @@ export async function consumeMembershipLimit(
   limiter: RateLimiterMemory,
   key: string,
 ) {
-  try {
-    await limiter.consume(key);
-  } catch (error) {
-    if (error instanceof RateLimiterRes)
-      throw new MembershipRejected(
-        'limited',
-        Math.max(1, Math.ceil(error.msBeforeNext / 1000)),
-      );
-    throw error;
+  const retryAfter = await tryConsumeRateLimit(limiter, key);
+  if (retryAfter !== null) {
+    throw new MembershipRejected('limited', retryAfter);
   }
 }
 type CodeAction = 'create' | 'list' | 'get' | 'disable';

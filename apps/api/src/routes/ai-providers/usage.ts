@@ -1,13 +1,11 @@
-import { and, count, countDistinct, eq, gte, lt, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { z } from 'zod';
-import type { ManagementInput } from '../../auth/management-policy';
-import { db } from '../../db/sqlite/runtime';
 import {
-  auditEvent,
-  aiRequest as request,
-  aiProviderUsage as usage,
-} from '../../db/sqlite/schema';
-import { authorize } from './access';
+  type ManagementInput,
+  requireSuperAdminPermission,
+} from '../../auth/management-policy';
+import { db } from '../../db/sqlite/runtime';
+import { auditEvent, aiProviderUsage as usage } from '../../db/sqlite/schema';
 import { type costInput, ProviderError, type UsageReport } from './model';
 
 // 仅记录各站调用计数。超时、取消和重试也可能产生上游费用。
@@ -46,34 +44,8 @@ export async function recordAttempt(
 }
 
 export function getUsage(actor: ManagementInput, month: string) {
-  const from = new Date(`${month}-01T00:00:00+08:00`);
-  const until = new Date(`${month}-01T00:00:00Z`);
-  until.setUTCMonth(until.getUTCMonth() + 1);
-  until.setUTCHours(-8);
-  const range = and(gte(request.createdAt, from), lt(request.createdAt, until));
-  const day = sql<string>`date(${request.createdAt}/1000,'unixepoch','+8 hours')`;
   return db.transaction(async (tx) => {
-    await authorize(tx, actor, 'read');
-    const [total] = await tx
-      .select({ users: countDistinct(request.userId) })
-      .from(request)
-      .where(range);
-    const daily = await tx
-      .select({
-        day,
-        requests: count(),
-        completed: sql<number>`sum(${request.outcome} is 'completed')`,
-        failed: sql<number>`sum(${request.outcome} is 'failed')`,
-        cancelled: sql<number>`sum(${request.outcome} is 'cancelled')`,
-        pending: sql<number>`sum(${request.outcome} is null)`,
-        inputCharacters: sql<number>`sum(${request.inputCharacters})`,
-        outputCharacters: sql<number>`sum(${request.outputCharacters})`,
-        chargedUnits: sql<number>`sum(${request.chargedUnits})`,
-      })
-      .from(request)
-      .where(range)
-      .groupBy(day)
-      .orderBy(day);
+    await requireSuperAdminPermission(tx, actor, { aiProvider: ['read'] });
     const providers = await tx
       .select()
       .from(usage)
@@ -81,8 +53,6 @@ export function getUsage(actor: ManagementInput, month: string) {
       .orderBy(usage.name, usage.providerId);
     return {
       month,
-      users: total?.users ?? 0,
-      daily,
       providers,
     } satisfies UsageReport;
   });
@@ -93,7 +63,7 @@ export function saveCost(
   input: z.infer<typeof costInput>,
 ) {
   return db.transaction(async (tx) => {
-    await authorize(tx, actor, 'publish');
+    await requireSuperAdminPermission(tx, actor, { aiProvider: ['publish'] });
     const { month, providerId, costFen, revision } = input;
     const where = and(eq(usage.month, month), eq(usage.providerId, providerId));
     const [row] = await tx.select().from(usage).where(where);

@@ -58,8 +58,8 @@ Future<void> main(List<String> arguments) async {
       maxGlobalSse: maxGlobalSse,
       sqliteSynchronous: sqliteSynchronous,
     );
-  } catch (_) {
-    stderr.writeln('CRDT 启动或检查失败，请核对内容库、版本、权限和端口。');
+  } catch (error) {
+    stderr.writeln('CRDT 启动或检查失败（${error.runtimeType}），请核对内容库、版本、权限和端口。');
     exitCode = 78;
     return;
   }

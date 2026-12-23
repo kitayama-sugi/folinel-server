@@ -1,5 +1,5 @@
 import { and, eq, sql } from 'drizzle-orm';
-import { RateLimiterMemory, RateLimiterRes } from 'rate-limiter-flexible';
+import { RateLimiterMemory } from 'rate-limiter-flexible';
 import { z } from 'zod';
 import type { Database } from '../db/sqlite/runtime';
 import { db } from '../db/sqlite/runtime';
@@ -10,6 +10,7 @@ import {
   user,
   verification,
 } from '../db/sqlite/schema';
+import { tryConsumeRateLimit } from '../libs/rate-limit';
 import { createTransactionAuth, EMAIL_OTP_ALLOWED_ATTEMPTS } from './config';
 import {
   inspectOtpFailure,
@@ -62,15 +63,12 @@ export async function confirmPasswordReset(
   if (!parsed.success) return { status: 'invalid' };
   const { email, otp, password } = parsed.data;
   try {
-    try {
-      await passwordResetConfirmLimiter.consume(email);
-    } catch (error) {
-      if (error instanceof RateLimiterRes)
-        throw new ConfirmationRejected(
-          'limited',
-          Math.max(1, Math.ceil(error.msBeforeNext / 1000)),
-        );
-      throw error;
+    const retryAfter = await tryConsumeRateLimit(
+      passwordResetConfirmLimiter,
+      email,
+    );
+    if (retryAfter !== null) {
+      throw new ConfirmationRejected('limited', retryAfter);
     }
     return await database.transaction(
       async (transaction): Promise<ConfirmationResult> => {

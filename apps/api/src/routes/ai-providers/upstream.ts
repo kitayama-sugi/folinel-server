@@ -2,8 +2,11 @@ import type { IncomingMessage } from 'node:http';
 import { createParser } from 'eventsource-parser';
 import { z } from 'zod';
 import type { aiProvider } from '../../db/sqlite/schema';
+import {
+  countAiCharacters,
+  takeAiCharacters,
+} from '../../libs/ai-character-units';
 import { postProviderJson } from '../../libs/provider-http';
-import { countAiCharacters } from '../ai-points/policy';
 import { ProviderError } from './model';
 import { recordAttempt } from './usage';
 
@@ -25,8 +28,11 @@ export class UpstreamError extends Error {
 type Completion = {
   test?: boolean;
   messages: { role: 'user' | 'assistant' | 'system'; content: string }[];
-  maxTokens: number;
-  onText: (text: string) => boolean;
+  maxTokens?: number;
+  maxOutputCharacters?: number;
+  maxOutputLength?: number;
+  onAccepted?: () => void;
+  onText: (text: string, totalOutputCharacters: number) => void;
 };
 
 // 429 也可能表示额度耗尽。只检查结构化错误码，不记录或转发上游错误正文。
@@ -63,7 +69,7 @@ export async function probeStream(
         messages: [{ role: 'user', content: '请只回复 OK。' }],
         test: true,
         maxTokens: 32,
-        onText: () => true,
+        onText: () => {},
       },
       256 * 1024,
     );
@@ -84,6 +90,7 @@ export async function streamCompletion(
   const start = performance.now();
   const startedAt = Date.now();
   let outputCharacters = 0;
+  let outputLength = 0;
   let success = false;
   const elapsed = () => Math.round(performance.now() - start);
   const firstText = new AbortController();
@@ -94,6 +101,7 @@ export async function streamCompletion(
   let truncated = false;
   let stopped = false;
   let leading = '';
+  let pendingSurrogate = '';
   const parser = createParser({
     maxBufferSize: 256 * 1024,
     onError() {
@@ -123,8 +131,35 @@ export async function streamCompletion(
         clearTimeout(timer);
         firstTextMs = elapsed();
       }
-      outputCharacters += countAiCharacters(text);
-      if (!completion.onText(text)) stopped = true;
+      // 上游可能把一个 Unicode 码点拆成两个 JSON delta；统一合并后再计量与回调。
+      text = pendingSurrogate + text;
+      pendingSurrogate = '';
+      const lastCode = text.charCodeAt(text.length - 1);
+      if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+        pendingSurrogate = text.slice(-1);
+        text = text.slice(0, -1);
+      }
+      if (!text) return;
+      if (
+        completion.maxOutputCharacters !== undefined ||
+        completion.maxOutputLength !== undefined
+      ) {
+        const remainingChars =
+          (completion.maxOutputCharacters ?? Number.POSITIVE_INFINITY) -
+          outputCharacters;
+        const remainingLength =
+          (completion.maxOutputLength ?? Number.POSITIVE_INFINITY) -
+          outputLength;
+        const slice = takeAiCharacters(text, remainingChars, remainingLength);
+        outputCharacters += slice.characters;
+        outputLength += slice.text.length;
+        if (slice.text) completion.onText(slice.text, outputCharacters);
+        if (slice.hitLimit) stopped = true;
+      } else {
+        outputCharacters += countAiCharacters(text);
+        outputLength += text.length;
+        completion.onText(text, outputCharacters);
+      }
     },
   });
   async function send() {
@@ -134,7 +169,9 @@ export async function streamCompletion(
       {
         model: row.model,
         stream: true,
-        max_tokens: completion.maxTokens,
+        ...(completion.maxTokens !== undefined
+          ? { max_tokens: completion.maxTokens }
+          : {}),
         messages: completion.messages,
       },
       signal,
@@ -154,6 +191,8 @@ export async function streamCompletion(
           'text/event-stream'
       )
         throw unavailable();
+      // 成功流响应确认已接收输入；此时未必已有可计量输出。
+      completion.onAccepted?.();
       const decoder = new TextDecoder('utf-8', { fatal: true });
       let bytes = 0;
       for await (const buffer of res) {
@@ -163,11 +202,18 @@ export async function streamCompletion(
         parser.feed(decoder.decode(buffer, { stream: true }));
         if (done || stopped) break;
       }
-      if ((!done && !stopped) || firstTextMs === undefined) throw unavailable();
+      if (
+        (!done && !stopped) ||
+        firstTextMs === undefined ||
+        !outputCharacters ||
+        (pendingSurrogate && !truncated && !stopped)
+      )
+        throw unavailable();
       return {
         firstTextMs,
         latencyMs: elapsed(),
         truncated: truncated || stopped,
+        outputUnits: outputCharacters,
       };
     } finally {
       signal.removeEventListener('abort', stop);

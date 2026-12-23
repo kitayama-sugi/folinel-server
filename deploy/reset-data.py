@@ -9,8 +9,7 @@ if os.environ.get("FOLINEL_ALLOW_DATA_RESET") != "1" or os.geteuid() != 0:
 files = [pathlib.Path(base + suffix)
          for base in ("/var/lib/folinel/folinel.sqlite", "/var/lib/folinel-crdt/library.sqlite")
          for suffix in ("", "-wal", "-shm", "-journal")]
-directories = [pathlib.Path(value) for value in
-               ("/var/lib/folinel-turso/content", "/var/backups/folinel")]
+directories = [pathlib.Path("/var/backups/folinel")]
 # 所有目标先检查，拒绝通过符号链接触碰其它项目。
 for target in files + directories:
     if any(parent.is_symlink() for parent in [target, *target.parents]):

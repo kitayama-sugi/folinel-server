@@ -19,10 +19,18 @@ export function providerKeys(
     | 'ops-backup-v1',
   missing: () => Error,
 ) {
+  let cachedSecret: string | undefined;
+  let cachedKey: Buffer | undefined;
   function secret() {
     const value = process.env.BETTER_AUTH_SECRET;
     if (!value || value.length < 32) throw missing();
-    return Buffer.from(hkdfSync('sha256', value, 'folinel', purpose, 32));
+    if (cachedSecret !== value || !cachedKey) {
+      cachedKey = Buffer.from(
+        hkdfSync('sha256', value, 'folinel', purpose, 32),
+      );
+      cachedSecret = value;
+    }
+    return cachedKey;
   }
   function seal(row: Identity, value: string) {
     const iv = randomBytes(12);

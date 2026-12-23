@@ -3,8 +3,10 @@ import { createAccessControl } from 'better-auth/plugins/access';
 export const adminAccessControl = createAccessControl({
   management: ['access'],
   siteSettings: ['read', 'publish'],
-  vectorProvider: ['read', 'publish'],
   aiProvider: ['read', 'publish', 'test'],
+  vectorProvider: ['read', 'publish'],
+  aiPrompt: ['read', 'publish'],
+  aiWallet: ['read', 'manage'],
   opsAlert: ['read', 'publish', 'test'],
   opsBackup: ['read', 'publish', 'test', 'run'],
   opsMetrics: ['read'],
@@ -35,5 +37,7 @@ export const adminRoles = {
     blockedEmailDomain: ['list', 'create', 'delete'],
     membership: ['get'],
     redemptionCode: ['create', 'list', 'get', 'disable'],
+    aiPrompt: ['read', 'publish'],
+    aiWallet: ['read', 'manage'],
   }),
 };

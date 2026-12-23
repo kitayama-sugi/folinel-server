@@ -66,20 +66,33 @@ export function migrationState(
   const tables = [...baselineTables];
   if (recorded.length < 12) tables.push('login_device');
   if (recorded.length >= 7) tables.push('device_code');
-  if (recorded.length >= 10)
-    tables.push('ai_subscription', 'ai_period', 'ai_request', 'ai_ledger');
+  if (recorded.length >= 10) {
+    tables.push('ai_subscription');
+    if (recorded.length < 21)
+      tables.push('ai_period', 'ai_request', 'ai_ledger');
+  }
   if (recorded.length >= 13) tables.push('site_settings');
-  if (recorded.length >= 14)
-    tables.push(
-      'vector_provider',
-      'vector_document',
-      'vector_settings',
-      'vector_request',
-    );
+  if (recorded.length >= 14) {
+    tables.push('vector_provider', 'vector_document', 'vector_settings');
+    if (recorded.length < 21) tables.push('vector_request');
+  }
   if (recorded.length >= 15) tables.push('ai_provider', 'ai_settings');
   if (recorded.length >= 17) tables.push('ai_provider_usage');
   if (recorded.length >= 18)
     tables.push('alert_settings', 'alert_channel', 'backup_settings');
+  if (recorded.length >= 19)
+    tables.push(
+      'ai_prompt_settings',
+      'ai_prompt_template',
+      'ai_vector_index',
+      'ai_wallet',
+      'ai_gift_period',
+      'ai_wallet_request',
+      'ai_wallet_ledger',
+      'ai_wallet_redemption',
+    );
+  if (recorded.length >= 20) tables.push('ai_purchase_code');
+  if (recorded.length >= 21) tables.push('vector_provider_usage');
   return { tables, pending: recorded.length < expected.length };
 }
 
@@ -91,9 +104,18 @@ async function verifyHistory(tx: SqliteTransaction, allowUpgrade: boolean) {
   for (const table of tables)
     await tx.all(sql`select * from ${sql.identifier(table)} limit 0`);
   if (recorded.length >= 16) {
-    await tx.all(
-      sql`select input_rate,output_rate,max_input,max_output,concurrency from ai_settings limit 0`,
-    );
+    if (recorded.length < 21) {
+      await tx.all(
+        sql`select input_rate,output_rate,max_input,max_output,concurrency from ai_settings limit 0`,
+      );
+    } else {
+      await tx.all(
+        sql`select max_input,max_output,concurrency from ai_settings limit 0`,
+      );
+      await tx.all(
+        sql`select paused,cooldown_until from vector_provider limit 0`,
+      );
+    }
     await tx.all(sql`select paused,cooldown_until from ai_provider limit 0`);
   }
   if ((await tx.all(sql`pragma foreign_key_check`)).length)

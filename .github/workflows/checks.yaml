@@ -53,7 +53,11 @@ jobs:
           release=/opt/folinel/releases/ci-new
           sudo mkdir -p /opt/folinel/releases
           sudo cp -a "$RUNNER_TEMP/folinel-release" "$release"
-          deploy() { sudo env "FOLINEL_RELEASE_DIR=$release" bash deploy/systemd.sh "$1"; }
+          cmp apps/api/.env.example "$release/apps/api/.env.example"
+          for excluded in apps/api/.env apps/api/.env.local apps/api/data apps/api/tests deploy/tests deploy/loadtest; do
+            test ! -e "$release/$excluded"
+          done
+          deploy() { sudo env "FOLINEL_RELEASE_DIR=$release" bash "$release/deploy/systemd.sh" "$1"; }
           test ! -e /etc/folinel/api.env
           test ! -e /var/lib/folinel/folinel.sqlite
           test ! -e /var/lib/folinel-crdt/library.sqlite
@@ -66,7 +70,7 @@ jobs:
             -e 's|^BETTER_AUTH_TRUSTED_ORIGINS=.*|BETTER_AUTH_TRUSTED_ORIGINS=https://admin.folinel.test|' /etc/folinel/api.env
           if deploy existing; then exit 1; fi
           deploy new
-          for unit in folinel.service folinel-crdt.service; do
+          for unit in lateron.service lateron-crdt.service; do
             systemctl is-enabled --quiet "$unit"
             test "$(ps -o user= -p "$(systemctl show -p MainPID --value "$unit")" | xargs)" = folinel
           done
@@ -74,13 +78,13 @@ jobs:
           if deploy new; then exit 1; fi
           release=/opt/folinel/releases/ci-existing
           sudo cp -a "$RUNNER_TEMP/folinel-release" "$release"
-          pid=$(systemctl show -p MainPID --value folinel-crdt.service)
+          pid=$(systemctl show -p MainPID --value lateron-crdt.service)
           db=/var/lib/folinel-crdt/library.sqlite
           sudo mv "$db" "$db.hold"
           if deploy existing; then exit 1; fi
           sudo test ! -e "$db"
           sudo mv "$db.hold" "$db"
-          test "$pid" = "$(systemctl show -p MainPID --value folinel-crdt.service)"
+          test "$pid" = "$(systemctl show -p MainPID --value lateron-crdt.service)"
           deploy existing
           test "$(readlink -f /opt/folinel/current)" = "$release"
           curl -fsS http://127.0.0.1:8787/health
@@ -105,7 +109,9 @@ jobs:
             https_port 19443
           }
           EOF
-          sed 's/whispera\.ink/folinel.test/g' deploy/Caddyfile >> "$config"
+          sed -e 's/whispera\.ink/folinel.test/g' \
+            -e "s|/var/log/caddy/folinel-access.log|$RUNNER_TEMP/folinel-access.log|" \
+            deploy/Caddyfile >> "$config"
           caddy start --config "$config" --pidfile "$RUNNER_TEMP/caddy.pid"
           trap 'kill "$(cat "$RUNNER_TEMP/caddy.pid")"' EXIT
           visit() {
@@ -117,7 +123,9 @@ jobs:
           visit -f https://admin.folinel.test/ | cmp - /opt/folinel/current/apps/admin/dist/index.html
           visit -f https://api.folinel.test/health | grep -q '"status":"ok"'
           visit -f https://folinel.test/health | grep -q '"status":"ok"'
-          test "$(visit -o /dev/null -w '%{http_code}' https://admin.folinel.test/api/admin/v1/me)" = 401
+          test "$(visit -o /dev/null -w '%{http_code}' https://admin.folinel.test/api/v1/admin/me)" = 401
+          test "$(visit -o /dev/null -w '%{http_code}' https://admin.folinel.test/api/v1/admin/ai-prompts)" = 401
+          test "$(visit -o /dev/null -w '%{http_code}' https://api.folinel.test/api/v1/account/ai/wallet)" = 401
           test "$(visit -o /dev/null -w '%{http_code}' https://api.folinel.test/api/v1/account/sync-notifications)" = 404
           for domain in api.folinel.test admin.folinel.test folinel.test; do
             crdt="https://$domain/api/v1/account/library/crdt"

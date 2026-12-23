@@ -32,7 +32,7 @@ export const adminUserRoutes = new Elysia({ name: 'admin-users' })
       response: { 200: userPageModel, ...readErrors },
       detail: {
         operationId: 'listAdminUsers',
-        summary: 'GET /api/admin/v1/users',
+        summary: 'GET /api/v1/admin/users',
         description:
           '管理员只查普通用户，超级管理员可只读查三角色。保留完整邮箱精确查询，角色、验证、停用、注册时间与字面关键词条件同时满足，关键词为姓名 OR 邮箱；授权范围同时约束本页和 total，同一只读快照，固定 ID 升序及五字段，不转发任意操作符或排序。',
         tags: ['管理'],
@@ -88,7 +88,7 @@ export const adminUserRoutes = new Elysia({ name: 'admin-users' })
       },
       detail: {
         operationId: 'getAdminUser',
-        summary: 'GET /api/admin/v1/users/:userId',
+        summary: 'GET /api/v1/admin/users/:userId',
         description:
           '获准目标的只读十一字段详情；管理员仅普通目标，超级管理员可只读查三角色。理由仅此授权详情披露，不返回凭据、token 或正文，不开放编辑／删除，不写审计或刷新会话。',
         tags: ['管理'],
@@ -146,7 +146,7 @@ export const adminUserRoutes = new Elysia({ name: 'admin-users' })
       },
       detail: {
         operationId: 'changeAdminUserStatus',
-        summary: 'PATCH /api/admin/v1/users/:userId/status',
+        summary: 'PATCH /api/v1/admin/users/:userId/status',
         description:
           '停用必须给理由且只手动恢复；保护自己及任何超管，管理员仅普通目标、超管可处理普通用户和管理员。状态、全部会话清理与成功审计同事务；恢复不改变密码／角色／验证状态或复活旧 Bearer。重复状态 409，无到期或代设密码选项。',
         tags: ['管理'],

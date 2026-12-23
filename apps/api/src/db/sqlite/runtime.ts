@@ -1,4 +1,9 @@
-import { requireSqlitePath, type SqliteTransaction } from './client';
+import {
+  requireSqlitePath,
+  type SqliteDatabase,
+  type SqliteExecutor,
+  type SqliteTransaction,
+} from './client';
 import { assertSqliteSchemaCurrent } from './migrate';
 import { openSqliteStore } from './store';
 
@@ -6,7 +11,16 @@ export type Database = {
   transaction<T>(
     work: (transaction: SqliteTransaction) => Promise<T>,
   ): Promise<T>;
+  read?<T>(work: (database: SqliteDatabase) => Promise<T>): Promise<T>;
 };
+export function readDatabase<T>(
+  database: Database,
+  work: (executor: SqliteExecutor) => Promise<T>,
+): Promise<T> {
+  return database.read
+    ? database.read((readonly) => work(readonly))
+    : database.transaction((tx) => work(tx));
+}
 let store: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
 let opening: Promise<Awaited<ReturnType<typeof openSqliteStore>>> | undefined;
 let closed = false;
@@ -38,8 +52,16 @@ export async function openDatabase() {
     });
   return opening;
 }
+const defaultTransaction: Database['transaction'] = async (work) =>
+  (await openDatabase()).transaction(work);
+const defaultRead: NonNullable<Database['read']> = async (work) => {
+  if (!store && db.transaction !== defaultTransaction)
+    return db.transaction((tx) => work(tx as unknown as SqliteDatabase));
+  return (await openDatabase()).read(work);
+};
 export const db: Database = {
-  transaction: async (work) => (await openDatabase()).transaction(work),
+  transaction: defaultTransaction,
+  read: defaultRead,
 };
 export async function closeDatabase() {
   closed = true;

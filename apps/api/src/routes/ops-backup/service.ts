@@ -2,167 +2,29 @@ import { randomUUID } from 'node:crypto';
 import {
   AccessRejected,
   type ManagementInput,
+  requireSuperAdminPermission,
 } from '../../auth/management-policy';
 import type { SqliteTransaction } from '../../db/sqlite/client';
 import { db } from '../../db/sqlite/runtime';
 import { auditEvent, backupSettings } from '../../db/sqlite/schema';
-import {
-  maskSecretHint,
-  RUNTIME_BACKUP_CONFIG_FILE,
-  RUNTIME_BACKUP_RUNS_FILE,
-  RUNTIME_BACKUP_TRIGGER_FILE,
-  readRuntimeJson,
-  writeRuntimeJson,
-} from '../../libs/ops-runtime';
-import { providerKeys } from '../../libs/provider-keys';
-import { requireBackupAdmin } from './access';
+import { maskSecretHint } from '../../libs/ops-runtime';
 import {
   type BackupConfigDraft,
   type BackupConfigView,
   BackupError,
   type BackupProvider,
-  type BackupRunView,
-  backupPendingTriggerOutput,
-  backupRunOutput,
 } from './model';
+import {
+  buildBackupConfigView,
+  hasActiveBackupRun,
+  openBackupValue,
+  readBackupRuns,
+  readPendingBackupTrigger,
+  sealBackupValue,
+  syncRuntimeBackupFile,
+  writeBackupTriggerFile,
+} from './runtime';
 import { type S3Transport, testS3StorageConnection } from './s3';
-
-const { seal, open } = providerKeys(
-  'ops-backup-v1',
-  () => new BackupError('BACKUP_KEY_UNAVAILABLE'),
-);
-
-const PENDING_TRIGGER_STALE_MS = 10 * 60 * 1000;
-const RUNNING_JOB_STALE_MS = 30 * 60 * 1000;
-
-function sealValue(field: string, endpoint: string, plaintext: string): string {
-  return seal({ id: field, baseUrl: endpoint }, plaintext);
-}
-
-function openValue(
-  field: string,
-  endpoint: string,
-  ciphertext: string,
-): string {
-  try {
-    return open({ id: field, baseUrl: endpoint, encryptedApiKey: ciphertext });
-  } catch (error) {
-    if (error instanceof BackupError) throw error;
-    throw new BackupError('BACKUP_KEY_UNAVAILABLE');
-  }
-}
-
-function readBackupRuns(): BackupRunView[] {
-  const raw = readRuntimeJson<{ runs?: unknown[] }>(RUNTIME_BACKUP_RUNS_FILE);
-  if (!raw || !Array.isArray(raw.runs)) return [];
-  const parsed: BackupRunView[] = [];
-  for (const item of raw.runs) {
-    const checked = backupRunOutput.safeParse(item);
-    if (checked.success) parsed.push(checked.data);
-  }
-  return parsed;
-}
-
-function readPendingTrigger(): { runId: string; requestedAt: string } | null {
-  const raw = readRuntimeJson<unknown>(RUNTIME_BACKUP_TRIGGER_FILE);
-  if (!raw) return null;
-  const checked = backupPendingTriggerOutput.safeParse(raw);
-  if (!checked.success || !checked.data) return null;
-  return checked.data;
-}
-
-function isFreshTimestamp(iso: string, windowMs: number): boolean {
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return false;
-  return Date.now() - ts < windowMs;
-}
-
-function buildView(
-  row: typeof backupSettings.$inferSelect | undefined,
-): BackupConfigView {
-  const runs = readBackupRuns();
-  const pendingTrigger = readPendingTrigger();
-  const running =
-    runs.some(
-      (item) =>
-        item.status === 'running' &&
-        isFreshTimestamp(item.startedAt, RUNNING_JOB_STALE_MS),
-    ) ||
-    Boolean(
-      pendingTrigger &&
-        isFreshTimestamp(pendingTrigger.requestedAt, PENDING_TRIGGER_STALE_MS),
-    );
-
-  if (!row) {
-    return {
-      configured: false,
-      revision: 0,
-      enabled: false,
-      provider: 'r2',
-      endpoint: '',
-      region: 'auto',
-      bucket: '',
-      prefix: 'folinel/',
-      forcePathStyle: true,
-      accessKeyHint: '',
-      secretConfigured: false,
-      encryptionEnabled: false,
-      passphraseConfigured: false,
-      intervalHours: 24,
-      retentionDays: 14,
-      retentionMaxCount: 30,
-      running,
-      pendingTrigger,
-      runs,
-    };
-  }
-
-  return {
-    configured: true,
-    revision: row.revision,
-    enabled: row.enabled,
-    provider: row.provider,
-    endpoint: row.endpoint,
-    region: row.region,
-    bucket: row.bucket,
-    prefix: row.prefix,
-    forcePathStyle: row.forcePathStyle,
-    accessKeyHint: row.accessKeyHint,
-    secretConfigured: Boolean(row.encryptedSecretAccessKey),
-    encryptionEnabled: row.encryptionEnabled,
-    passphraseConfigured: Boolean(row.encryptedPassphrase),
-    intervalHours: row.intervalHours,
-    retentionDays: row.retentionDays,
-    retentionMaxCount: row.retentionMaxCount,
-    running,
-    pendingTrigger,
-    runs,
-  };
-}
-
-function syncRuntimeBackupFile(payload: {
-  revision: number;
-  enabled: boolean;
-  provider: BackupProvider;
-  endpoint: string;
-  region: string;
-  bucket: string;
-  prefix: string;
-  forcePathStyle: boolean;
-  accessKeyId: string;
-  secretAccessKey: string;
-  encryptionEnabled: boolean;
-  passphrase: string | null;
-  intervalHours: number;
-  retentionDays: number;
-  retentionMaxCount: number;
-}): void {
-  writeRuntimeJson(RUNTIME_BACKUP_CONFIG_FILE, {
-    version: 1,
-    configured: true,
-    ...payload,
-  });
-}
 
 async function readStoredRow(tx: SqliteTransaction) {
   const [row] = await tx.select().from(backupSettings).limit(1);
@@ -174,9 +36,9 @@ export async function readBackupConfig(
 ): Promise<BackupConfigView | 'unauthorized' | 'forbidden'> {
   try {
     return await db.transaction(async (tx) => {
-      await requireBackupAdmin(tx, actor, 'read');
+      await requireSuperAdminPermission(tx, actor, { opsBackup: ['read'] });
       const row = await readStoredRow(tx);
-      return buildView(row);
+      return buildBackupConfigView(row);
     });
   } catch (error) {
     if (error instanceof AccessRejected) return error.status;
@@ -190,7 +52,9 @@ export async function saveBackupConfig(
 ): Promise<BackupConfigView | 'unauthorized' | 'forbidden'> {
   try {
     const result = await db.transaction(async (tx) => {
-      const admin = await requireBackupAdmin(tx, actor, 'publish');
+      const admin = await requireSuperAdminPermission(tx, actor, {
+        opsBackup: ['publish'],
+      });
       const existing = await readStoredRow(tx);
       const currentRevision = existing?.revision ?? 0;
       if (draft.revision !== currentRevision) {
@@ -203,7 +67,7 @@ export async function saveBackupConfig(
       const accessKeyId =
         draft.accessKeyId ??
         (existing
-          ? openValue(
+          ? openBackupValue(
               'accessKeyId',
               existing.endpoint,
               existing.encryptedAccessKeyId,
@@ -221,7 +85,7 @@ export async function saveBackupConfig(
       const secretAccessKey =
         draft.secretAccessKey ??
         (existing
-          ? openValue(
+          ? openBackupValue(
               'secretAccessKey',
               existing.endpoint,
               existing.encryptedSecretAccessKey,
@@ -238,7 +102,7 @@ export async function saveBackupConfig(
       } else if (draft.clearPassphrase) {
         passphrase = null;
       } else if (existing?.encryptedPassphrase) {
-        passphrase = openValue(
+        passphrase = openBackupValue(
           'passphrase',
           existing.endpoint,
           existing.encryptedPassphrase,
@@ -253,18 +117,18 @@ export async function saveBackupConfig(
       }
 
       const nextRevision = currentRevision + 1;
-      const encryptedAccessKeyId = sealValue(
+      const encryptedAccessKeyId = sealBackupValue(
         'accessKeyId',
         draft.endpoint,
         accessKeyId,
       );
-      const encryptedSecretAccessKey = sealValue(
+      const encryptedSecretAccessKey = sealBackupValue(
         'secretAccessKey',
         draft.endpoint,
         secretAccessKey,
       );
       const encryptedPassphrase = passphrase
-        ? sealValue('passphrase', draft.endpoint, passphrase)
+        ? sealBackupValue('passphrase', draft.endpoint, passphrase)
         : null;
       const accessKeyHint = maskSecretHint(accessKeyId);
 
@@ -319,7 +183,7 @@ export async function saveBackupConfig(
 
       const updated = await readStoredRow(tx);
       return {
-        view: buildView(updated),
+        view: buildBackupConfigView(updated),
         runtime: {
           revision: nextRevision,
           enabled: draft.enabled,
@@ -367,7 +231,9 @@ export async function testBackupStorage(
 > {
   try {
     const loaded = await db.transaction(async (tx) => {
-      const admin = await requireBackupAdmin(tx, actor, 'test');
+      const admin = await requireSuperAdminPermission(tx, actor, {
+        opsBackup: ['test'],
+      });
       const row = await readStoredRow(tx);
       if (!row) {
         throw new BackupError('BACKUP_NOT_CONFIGURED');
@@ -382,12 +248,12 @@ export async function testBackupStorage(
           bucket: row.bucket,
           prefix: row.prefix,
           forcePathStyle: row.forcePathStyle,
-          accessKeyId: openValue(
+          accessKeyId: openBackupValue(
             'accessKeyId',
             row.endpoint,
             row.encryptedAccessKeyId,
           ),
-          secretAccessKey: openValue(
+          secretAccessKey: openBackupValue(
             'secretAccessKey',
             row.endpoint,
             row.encryptedSecretAccessKey,
@@ -428,27 +294,15 @@ export async function triggerManualBackup(
 ): Promise<{ runId: string; queuedAt: string } | 'unauthorized' | 'forbidden'> {
   try {
     const prepared = await db.transaction(async (tx) => {
-      const admin = await requireBackupAdmin(tx, actor, 'run');
+      const admin = await requireSuperAdminPermission(tx, actor, {
+        opsBackup: ['run'],
+      });
       const row = await readStoredRow(tx);
       if (!row) {
         throw new BackupError('BACKUP_NOT_CONFIGURED');
       }
 
-      const pending = readPendingTrigger();
-      if (
-        pending &&
-        isFreshTimestamp(pending.requestedAt, PENDING_TRIGGER_STALE_MS)
-      ) {
-        throw new BackupError('BACKUP_ALREADY_RUNNING');
-      }
-      const runs = readBackupRuns();
-      if (
-        runs.some(
-          (item) =>
-            item.status === 'running' &&
-            isFreshTimestamp(item.startedAt, RUNNING_JOB_STALE_MS),
-        )
-      ) {
+      if (hasActiveBackupRun(readBackupRuns(), readPendingBackupTrigger())) {
         throw new BackupError('BACKUP_ALREADY_RUNNING');
       }
 
@@ -465,7 +319,7 @@ export async function triggerManualBackup(
     });
 
     // 事务提交后原子写入触发文件，由主机 systemd.path 立即拉起 root 备份单元
-    writeRuntimeJson(RUNTIME_BACKUP_TRIGGER_FILE, {
+    writeBackupTriggerFile({
       runId: prepared.runId,
       requestedAt: prepared.queuedAt,
       requestedBy: prepared.requestedBy,

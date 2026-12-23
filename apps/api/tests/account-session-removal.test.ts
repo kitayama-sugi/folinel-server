@@ -148,7 +148,7 @@ describe('删除设备及会话管理，保留基础认证', () => {
     for (const path of [
       '/api/v1/account/devices',
       '/api/v1/account/sessions',
-      `/api/admin/v1/users/${userId}/sessions`,
+      `/api/v1/admin/users/${userId}/sessions`,
     ]) {
       for (const method of ['GET', 'DELETE'])
         expect((await request(path, method)).status).toBe(404);

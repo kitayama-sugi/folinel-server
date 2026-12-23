@@ -3,9 +3,10 @@ import { publicErrorResponse } from './plugins/error-response';
 import { createOpenApiPlugin, readDocsEnabled } from './plugins/openapi';
 import { accountRoutes } from './routes/account';
 import { adminRoutes } from './routes/admin';
-import { chatRoutes } from './routes/ai-chat';
-import { aiPointsRoutes } from './routes/ai-points';
+import { aiTaskRoutes } from './routes/ai-chat/task-route';
+import { aiPromptRoutes } from './routes/ai-prompts';
 import { aiProviderRoutes } from './routes/ai-providers';
+import { adminWalletRoutes, walletRoutes } from './routes/ai-wallet';
 import { passwordResetRoutes } from './routes/auth-password-reset';
 import { registrationRoutes } from './routes/auth-registration';
 import { extensionLoginRoutes } from './routes/extension-login';
@@ -34,12 +35,14 @@ export function createApp(authHandler?: AuthHandler, options: AppOptions = {}) {
     .use(qrLoginRoutes)
     .use(extensionLoginRoutes)
     .use(accountRoutes)
-    .use(aiPointsRoutes)
-    .use(chatRoutes)
+    .use(aiTaskRoutes)
     .use(adminRoutes)
     .use(siteSettingsRoutes())
     .use(vectorRoutes)
     .use(aiProviderRoutes)
+    .use(aiPromptRoutes)
+    .use(walletRoutes)
+    .use(adminWalletRoutes)
     .use(opsAlertsRoutes)
     .use(opsBackupRoutes)
     .use(opsMetricsRoutes)

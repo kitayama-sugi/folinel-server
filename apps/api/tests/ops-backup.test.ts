@@ -16,7 +16,7 @@ let runtimeDir: string;
 let store: Awaited<ReturnType<typeof openSqliteStore>>;
 let app: ReturnType<typeof createApp>;
 
-const BASE = '/api/admin/v1/ops/backup';
+const BASE = '/api/v1/admin/ops/backup';
 
 function call(
   method = 'GET',
@@ -95,7 +95,7 @@ afterEach(async () => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-describe('S3 兼容异地热备份 API（/api/admin/v1/ops/backup）', () => {
+describe('S3 兼容异地热备份 API（/api/v1/admin/ops/backup）', () => {
   it('仅允许 super_admin 访问，且未配置时测试与手动备份返回 503', async () => {
     expect((await call('GET', undefined, null)).status).toBe(401);
     expect((await call('GET', undefined, 'member')).status).toBe(403);

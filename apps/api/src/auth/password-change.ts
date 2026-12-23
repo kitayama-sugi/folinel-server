@@ -1,10 +1,11 @@
 import { APIError } from 'better-auth/api';
 import { and, eq, ne } from 'drizzle-orm';
-import { RateLimiterMemory, RateLimiterRes } from 'rate-limiter-flexible';
+import { RateLimiterMemory } from 'rate-limiter-flexible';
 import { z } from 'zod';
 import type { Database } from '../db/sqlite/runtime';
 import { db } from '../db/sqlite/runtime';
 import { account, auditEvent, session, user } from '../db/sqlite/schema';
+import { tryConsumeRateLimit } from '../libs/rate-limit';
 import { type auth, createTransactionAuth } from './config';
 
 const passwordInput = z.object({
@@ -120,15 +121,12 @@ export async function changeOwnPassword(
           lockedSession.createdAt.getTime() > Date.now()
         )
           throw new Error('当前会话记录异常。');
-        try {
-          await passwordChangeLimiter.consume(actor.id);
-        } catch (error) {
-          if (error instanceof RateLimiterRes)
-            throw new ChangeRejected(
-              'limited',
-              Math.max(1, Math.ceil(error.msBeforeNext / 1000)),
-            );
-          throw error;
+        const retryAfter = await tryConsumeRateLimit(
+          passwordChangeLimiter,
+          actor.id,
+        );
+        if (retryAfter !== null) {
+          throw new ChangeRejected('limited', retryAfter);
         }
         const readCredentials = () =>
           transaction

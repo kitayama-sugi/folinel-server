@@ -20,7 +20,7 @@ import {
 import { manageProviders, testProvider } from './service';
 import { getUsage, saveCost } from './usage';
 
-const path = '/api/admin/v1/ai-providers';
+const path = '/api/v1/admin/ai-providers';
 const detail = (operationId: string, summary: string) => ({
   operationId,
   summary,
@@ -49,7 +49,7 @@ async function respond(work: () => Promise<unknown>) {
 export const aiProviderRoutes = new Elysia({ name: 'ai-providers' })
   .use(adminAccess)
   .get(
-    '/api/admin/v1/ai-usage',
+    '/api/v1/admin/ai-usage',
     {
       query: usageQuery,
       response: { ...membershipErrors, 200: z.object({ data: report }) },
@@ -62,7 +62,7 @@ export const aiProviderRoutes = new Elysia({ name: 'ai-providers' })
       respond(() => getUsage(actor(request, adminUser.id), query.month)),
   )
   .put(
-    '/api/admin/v1/ai-usage/cost',
+    '/api/v1/admin/ai-usage/cost',
     {
       body: costInput,
       response: {

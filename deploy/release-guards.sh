@@ -26,7 +26,7 @@ check_existing() {
 wait_healthy() {
   local attempt
   for ((attempt=0; attempt<20; attempt++)); do
-    if systemctl is-active --quiet folinel.service && systemctl is-active --quiet folinel-crdt.service &&
+    if systemctl is-active --quiet lateron.service && systemctl is-active --quiet lateron-crdt.service &&
       curl -fsS --max-time 2 http://127.0.0.1:8787/health >/dev/null 2>&1 &&
       curl -fsS --max-time 2 http://127.0.0.1:8790/health >/dev/null 2>&1; then
       return 0
@@ -41,9 +41,9 @@ restore_previous() {
   [[ $rollback == yes && -d $previous ]] || return 1
   [[ $(check_existing) == current ]] || return 1
   ln -sfnT "$previous" "$base/current" || return 1
-  install -m 0644 "$saved/folinel.service" "$saved/folinel-crdt.service" "$units/" || return 1
+  install -m 0644 "$saved/lateron.service" "$saved/lateron-crdt.service" "$units/" || return 1
   systemctl daemon-reload || return 1
-  systemctl start folinel.service folinel-crdt.service || return 1
+  systemctl start lateron.service lateron-crdt.service || return 1
   wait_healthy
 }
 
@@ -51,13 +51,13 @@ finish_deploy() {
   local status=$?
   trap - EXIT INT TERM HUP
   if ((status != 0)) && [[ $stopping == yes ]]; then
-    if systemctl stop folinel-crdt.service folinel.service && restore_previous; then
+    if systemctl stop lateron-crdt.service lateron.service && restore_previous; then
       echo '发布失败，已恢复原版本并通过双服务检查。' >&2
     else
       echo '发布失败，未确认旧版本兼容或恢复失败；请人工检查两个服务和数据库，勿执行 reset。' >&2
     fi
   fi
-  rm -f -- "$saved/folinel.service" "$saved/folinel-crdt.service"
+  rm -f -- "$saved/lateron.service" "$saved/lateron-crdt.service"
   rmdir -- "$saved"
   exit "$status"
 }

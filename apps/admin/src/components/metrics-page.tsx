@@ -44,8 +44,8 @@ const RANGE_OPTIONS: Array<{ value: MetricsRange; label: string }> = [
 ]
 
 const SERVICE_LABELS: Record<string, string> = {
-  "folinel.service": "API 服务（Elysia / Bun）",
-  "folinel-crdt.service": "CRDT 同步服务（Dart）",
+  "lateron.service": "API 服务（Elysia / Bun）",
+  "lateron-crdt.service": "CRDT 同步服务（Dart）",
   "caddy.service": "Caddy 反向代理",
 }
 
@@ -388,7 +388,7 @@ export function MetricsPage() {
             <Activity size={28} />
             <p>暂无监控历史数据</p>
             <span>
-              请确认宿主机已启用 folinel-monitor.timer（每分钟采样）并已生成
+              请确认宿主机已启用 lateron-monitor.timer（每分钟采样）并已生成
               monitor-history.json。
             </span>
             <Button variant="outline" onClick={() => void query.refetch()}>

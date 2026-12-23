@@ -4,7 +4,7 @@ import * as authConfig from '../src/auth/config';
 import { adminSessionAuth } from '../src/plugins/admin-access';
 import * as audits from '../src/routes/audit/service';
 
-const endpoint = 'http://localhost/api/admin/v1/audit-events';
+const endpoint = 'http://localhost/api/v1/admin/audit-events';
 const app = createApp(authConfig.authHandler, { docsEnabled: false });
 type Session = NonNullable<
   Awaited<ReturnType<typeof adminSessionAuth.api.getSession>>
@@ -209,7 +209,7 @@ describe('超管审计查询 HTTP 契约', () => {
         }
       >;
     };
-    const path = document.paths['/api/admin/v1/audit-events'];
+    const path = document.paths['/api/v1/admin/audit-events'];
     if (!path) throw new Error('缺少审计查询契约。');
     expect(Object.keys(path)).toEqual(['get']);
     expect(path.get.security).toEqual([{ bearerAuth: [] }]);

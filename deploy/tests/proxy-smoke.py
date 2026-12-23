@@ -62,7 +62,9 @@ def main(release):
         subprocess.run([binary, 'check'], env=env, check=True)
         start(stack, [binary], port, env)
         proxy = free_port()
-        snippet = (release / 'deploy/Caddyfile').read_text().split('api.whispera.ink {', 1)[0]
+        caddyfile = (release / 'deploy/Caddyfile').read_text()
+        api_fragment = '(folinel_api) {'
+        snippet = api_fragment + caddyfile.split(api_fragment, 1)[1].split('api.whispera.ink {', 1)[0]
         config = Path(temp) / 'Caddyfile'
         config.write_text('{' + '\n\tadmin off\n\tauto_https off\n}\n' +
                           snippet.replace('127.0.0.1:8790', f'127.0.0.1:{port}')

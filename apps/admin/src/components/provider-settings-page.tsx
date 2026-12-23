@@ -19,7 +19,7 @@ import {
 } from "./admin-ui"
 import { Button } from "./ui/button"
 
-type Row = VectorConfig["providers"][number] & { paused?: boolean }
+type Row = VectorConfig["providers"][number]
 
 export function ProviderSettingsPage({ ai }: { ai: boolean }) {
   const endpoint = ai ? "/ai-providers" : "/vector-providers"
@@ -79,10 +79,14 @@ export function ProviderSettingsPage({ ai }: { ai: boolean }) {
         priority: i + 1,
       }
     })
-    if (
-      new Set(providers.map((p) => new URL(p.baseUrl).href.replace(/\/+$/, "")))
-        .size !== providers.length
-    ) {
+    let urls: string[]
+    try {
+      urls = providers.map((p) => new URL(p.baseUrl).href.replace(/\/+$/, ""))
+    } catch {
+      setNotice("请填写有效的 HTTPS 接口地址。")
+      return
+    }
+    if (new Set(urls).size !== providers.length) {
       setNotice("各站点的接口地址不能重复。")
       return
     }
@@ -103,14 +107,12 @@ export function ProviderSettingsPage({ ai }: { ai: boolean }) {
         enabled,
         model: selectedModel.trim(),
         providers,
-        inputRate: Number(form.get("rate")) || null,
-        outputRate: Number(form.get("outputRate")) || null,
         maxInput: Number(form.get("maxInput")),
         maxOutput: Number(form.get("maxOutput")),
         concurrency: Number(form.get("concurrency")),
       })
     } else
-      setDraft({ revision, inputRate: Number(form.get("rate")), providers })
+      setDraft({ revision, providers })
   }
   async function check(row: Row) {
     setTesting(row.id)
@@ -142,8 +144,8 @@ export function ProviderSettingsPage({ ai }: { ai: boolean }) {
         title={ai ? "AI 生成服务" : "向量服务"}
         description={
           ai
-            ? "Pro+ 会员使用统一模型进行流式问答，与向量服务共用每月点数。"
-            : "Qwen3-Embedding-8B · 1024 维。Pro+ 会员生成向量、建立索引和搜索时按输入字数扣点。"
+            ? "Pro+ 会员可使用固定流式任务，与向量服务共用钱包。"
+            : "Qwen3-Embedding-8B · 1024 维。建立索引和搜索按输入字数扣点。"
         }
         action={
           <Badge tone={settings?.enabled ? "positive" : "neutral"}>
@@ -198,26 +200,6 @@ export function ProviderSettingsPage({ ai }: { ai: boolean }) {
                     />
                     开启官方 AI
                   </label>
-                  <Field label="输入单价（点 / 千字）">
-                    <input
-                      type="number"
-                      min={1}
-                      max={1000000}
-                      name="rate"
-                      defaultValue={settings.inputRate ?? ""}
-                      placeholder="沿用服务端环境变量"
-                    />
-                  </Field>
-                  <Field label="输出单价（点 / 千字）">
-                    <input
-                      type="number"
-                      min={1}
-                      max={1000000}
-                      name="outputRate"
-                      defaultValue={settings.outputRate ?? ""}
-                      placeholder="沿用服务端环境变量"
-                    />
-                  </Field>
                   <Field label="单次输入上限（字）">
                     <input
                       required
@@ -249,28 +231,13 @@ export function ProviderSettingsPage({ ai }: { ai: boolean }) {
                     />
                   </Field>
                   <p className="text-xs leading-6 text-muted-foreground">
-                    按非空白字符扣点，输入包含历史消息。首字前可按顺序切换站点，临时故障冷却
-                    60 秒。输出后中断不再切换。
+                    每 500 个非空白 Unicode 码点折合 1 点。首字前可按顺序切换站点，输出后中断不再切换。
                   </p>
                 </>
               ) : (
-                <>
-                  <Field label="每 1,000 个非空白字符扣除的点数">
-                    <input
-                      name="rate"
-                      type="number"
-                      required
-                      min="1"
-                      max="1000000"
-                      defaultValue={data.inputRate ?? ""}
-                      placeholder="请设置整数单价"
-                    />
-                  </Field>
-                  <p className="text-xs leading-6 text-muted-foreground">
-                    按列表顺序调用启用的站点。故障站点暂停 60
-                    秒，同一请求切换站点只扣一次点。所有站点均不可用时不扣点。
-                  </p>
-                </>
+                <p className="text-xs leading-6 text-muted-foreground">
+                  每 500 个非空白 Unicode 码点折合 1 点。按列表顺序调用启用的站点；失败释放预留。
+                </p>
               )}
             </div>
           </section>
@@ -292,6 +259,7 @@ export function ProviderSettingsPage({ ai }: { ai: boolean }) {
                     enabled: true,
                     priority: rows.length + 1,
                     apiKeyConfigured: false,
+                    paused: false,
                     cooldownUntil: null,
                   },
                 ])
@@ -492,7 +460,7 @@ export function ProviderSettingsPage({ ai }: { ai: boolean }) {
         <ConfirmAction
           action={{
             title: ai ? "保存 AI 生成服务配置" : "保存向量服务配置",
-            description: `${"model" in draft ? `模型 ${draft.model}。每千字输入 ${draft.inputRate ?? "按环境配置"}、输出 ${draft.outputRate ?? "按环境配置"}（点）。` : `每千字符 ${draft.inputRate} 点。`}${
+            description: `${"model" in draft ? `模型 ${draft.model}。` : ""}统一按每 500 个非空白 Unicode 码点扣 1 点。${
               draft.providers.some((p) => p.enabled) &&
               (!("enabled" in draft) || draft.enabled)
                 ? `用户文本可能依次发送至：${draft.providers

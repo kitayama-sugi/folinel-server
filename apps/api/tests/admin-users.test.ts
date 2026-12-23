@@ -7,7 +7,7 @@ import { sqliteDriver } from './helpers/sqlite-driver';
 
 const { auth } = authConfig;
 const app = createApp(authConfig.authHandler, { docsEnabled: false });
-const endpoint = 'http://localhost/api/admin/v1/users';
+const endpoint = 'http://localhost/api/v1/admin/users';
 const bearerHeaders = { authorization: 'Bearer test-token' };
 type Session = NonNullable<Awaited<ReturnType<typeof auth.api.getSession>>>;
 type FixtureUser = {

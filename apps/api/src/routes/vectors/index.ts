@@ -2,7 +2,6 @@ import { Elysia, t } from 'elysia';
 import { z } from 'zod';
 import { errorResponseModel } from '../../libs/error-model';
 import { adminAccess } from '../../plugins/admin-access';
-import { AiRejected } from '../ai-points/policy';
 import { membershipFailure } from '../memberships/access';
 import {
   membershipErrors,
@@ -14,18 +13,28 @@ import {
   configOutput,
   dimensions,
   docParams,
+  evidenceModel,
   failures,
-  generateBody,
-  indexBody,
-  matches,
   resultFields,
   searchBody,
   VectorError,
+  vectorCostInput,
+  vectorUsageQuery,
+  vectorUsageReport,
 } from './model';
-import { manageProviders, testProvider } from './providers';
-import { removeDocument, runVector } from './service';
+import {
+  getVectorUsage,
+  manageProviders,
+  saveVectorCost,
+  testProvider,
+} from './providers';
+import {
+  indexLibraryArticle,
+  removeDocument,
+  retrieveLibraryEvidence,
+} from './service';
 
-const admin = '/api/admin/v1/vector-providers';
+const admin = '/api/v1/admin/vector-providers';
 const account = '/api/v1/account/vectors';
 const documentPath = `${account}/documents/:documentId`;
 const detail = (
@@ -47,6 +56,7 @@ const errors = {
       'VECTOR_CONFIG_CONFLICT',
       'VECTOR_DOCUMENT_BUSY',
       'VECTOR_REQUEST_CONFLICT',
+      'VECTOR_SOURCE_CHANGED',
     ]),
   ),
   422: errorResponseModel(
@@ -58,6 +68,7 @@ const errors = {
 };
 const paid = {
   ...errors,
+  404: errorResponseModel(t.Literal('VECTOR_ARTICLE_NOT_FOUND')),
   402: errorResponseModel(t.Literal('AI_POINTS_INSUFFICIENT')),
   403: errorResponseModel(
     t.UnionEnum(['PRO_PLUS_REQUIRED', 'FORBIDDEN', 'EMAIL_NOT_VERIFIED']),
@@ -74,12 +85,7 @@ async function respond(work: () => Promise<unknown>) {
   try {
     return membershipResponse({ status: 'ok', data: await work() });
   } catch (error) {
-    const code =
-      error instanceof VectorError
-        ? error.code
-        : error instanceof AiRejected && error.reason === 'not_configured'
-          ? 'VECTOR_NOT_CONFIGURED'
-          : null;
+    const code = error instanceof VectorError ? error.code : null;
     if (!code) return membershipResponse(membershipFailure(error));
     const [status, message] = failures[code];
     return Response.json(
@@ -89,40 +95,10 @@ async function respond(work: () => Promise<unknown>) {
   }
 }
 export const vectorRoutes = new Elysia({ name: 'vectors' })
-  .post(
-    account,
-    {
-      body: generateBody,
-      response: {
-        ...paid,
-        200: z.object({
-          data: z.object({
-            ...resultFields,
-            vectors: z.array(z.array(z.number()).length(dimensions)),
-          }),
-        }),
-      },
-      detail: detail(
-        'generateVectors',
-        'Pro+ 按输入扣点，返回原顺序的 1024 维向量。',
-      ),
-    },
-    ({ request, body, server }) => {
-      server?.timeout(request, 60);
-      return respond(() =>
-        runVector(
-          token(request),
-          { operation: 'generate', ...body },
-          request.signal,
-        ),
-      );
-    },
-  )
   .put(
     documentPath,
     {
       params: docParams,
-      body: indexBody,
       response: {
         ...paid,
         200: z.object({
@@ -131,18 +107,19 @@ export const vectorRoutes = new Elysia({ name: 'vectors' })
       },
       detail: detail(
         'indexVectorDocument',
-        'Pro+ 整篇替换本人的文档向量，不保存原文。',
+        'Pro+ 从本人已同步的文章读取正文并更新索引；不接受客户端分块。',
       ),
     },
-    ({ request, body, params, server }) => {
+    ({ request, params, server }) => {
       server?.timeout(request, 60);
-      return respond(() =>
-        runVector(
+      return respond(async () => {
+        if (request.body !== null) throw new VectorError('INVALID_REQUEST');
+        return indexLibraryArticle(
           token(request),
-          { operation: 'index', documentId: params.documentId, ...body },
+          params.documentId,
           request.signal,
-        ),
-      );
+        );
+      });
     },
   )
   .delete(
@@ -167,19 +144,25 @@ export const vectorRoutes = new Elysia({ name: 'vectors' })
       body: searchBody,
       response: {
         ...paid,
-        200: z.object({ data: z.object({ ...resultFields, matches }) }),
+        200: z.object({
+          data: z.object({
+            chargedUnits: z.number().int(),
+            evidence: evidenceModel,
+          }),
+        }),
       },
       detail: detail(
         'searchVectors',
-        'Pro+ 按查询输入扣点，在本人索引中按余弦相似度降序检索。',
+        'Pro+ 按查询输入扣点，仅返回本人已同步文章的限量证据。',
       ),
     },
     ({ request, body, server }) => {
       server?.timeout(request, 60);
+      // 显式选择字段，内部生成免重复扣点选项不能从网络传入。
       return respond(() =>
-        runVector(
+        retrieveLibraryEvidence(
           token(request),
-          { operation: 'search', ...body },
+          { ...body, billing: 'retrieval' },
           request.signal,
         ),
       );
@@ -192,7 +175,7 @@ export const vectorRoutes = new Elysia({ name: 'vectors' })
       response: settings,
       detail: detail(
         'getVectorProviders',
-        '超管读取向量站点、价格和冷却状态，密钥不回传。',
+        '超管读取向量站点和冷却状态，密钥不回传。',
         true,
       ),
     },
@@ -213,12 +196,50 @@ export const vectorRoutes = new Elysia({ name: 'vectors' })
     ({ request, adminUser, body }) =>
       respond(() => manageProviders(actor(request, adminUser.id), body)),
   )
+  .get(
+    '/api/v1/admin/vector-usage',
+    {
+      query: vectorUsageQuery,
+      response: {
+        ...membershipErrors,
+        200: z.object({ data: vectorUsageReport }),
+      },
+      detail: detail(
+        'getVectorUsage',
+        '超管按上海自然月查询向量站点调用和人工核账成本。',
+        true,
+      ),
+    },
+    ({ request, adminUser, query }) =>
+      respond(() => getVectorUsage(actor(request, adminUser.id), query.month)),
+  )
+  .put(
+    '/api/v1/admin/vector-usage/cost',
+    {
+      body: vectorCostInput,
+      response: {
+        ...membershipErrors,
+        200: z.object({ data: vectorCostInput }),
+        400: errorResponseModel(t.Literal('INVALID_JSON')),
+        404: errorResponseModel(t.Literal('VECTOR_PROVIDER_MISSING')),
+        409: errorResponseModel(t.Literal('VECTOR_CONFIG_CONFLICT')),
+      },
+      detail: detail(
+        'saveVectorCost',
+        '超管按站点、月份、修订号录入向量站人民币账单（分），null 恢复待核账。',
+        true,
+      ),
+    },
+    ({ request, adminUser, body }) =>
+      respond(() => saveVectorCost(actor(request, adminUser.id), body)),
+  )
   .post(
     `${admin}/:id/test`,
     {
       params: z.object({ id: z.uuid() }),
       response: {
         ...errors,
+        429: membershipLimitModel,
         200: z.object({
           data: z.object({
             latencyMs: z.number(),
@@ -228,7 +249,7 @@ export const vectorRoutes = new Elysia({ name: 'vectors' })
       },
       detail: detail(
         'testVectorProvider',
-        '超管使用固定文本测试已保存的单个站点，可能产生上游费用。',
+        '超管使用固定文本测试已保存的单个站点，可能产生上游费用，每人每分钟最多 20 次。',
         true,
       ),
     },
