@@ -18,6 +18,53 @@ interface DocumentOperation {
 }
 
 describe('在线 OpenAPI 文档开关', () => {
+  it('生成站点管理要求 Bearer，密钥字段仅在写入时出现', async () => {
+    const response = await createApp(undefined, { docsEnabled: true }).handle(
+      new Request('http://localhost/docs/json'),
+    );
+    const { paths } = (await response.json()) as {
+      paths: Record<string, Record<string, DocumentOperation>>;
+    };
+    const path = '/api/admin/v1/ai-providers';
+    const security = [{ bearerAuth: [] }];
+    expect(paths['/api/admin/v1/ai-usage']).toMatchObject({
+      get: { security },
+    });
+    expect(paths['/api/admin/v1/ai-usage/cost']).toMatchObject({
+      put: { security, responses: { 409: expect.any(Object) } },
+    });
+    expect(paths[path]).toMatchObject({ get: { security }, put: { security } });
+    expect(paths[`${path}/{id}/test`]).toMatchObject({
+      post: {
+        security,
+        responses: { 429: expect.any(Object), 503: expect.any(Object) },
+      },
+    });
+    expect(paths[path]?.put?.requestBody).toHaveProperty(
+      [
+        'content',
+        'application/json',
+        'schema',
+        'properties',
+        'providers',
+        'items',
+        'properties',
+        'apiKey',
+        'writeOnly',
+      ],
+      true,
+    );
+    for (const method of ['get', 'put']) {
+      const schema =
+        paths[path]?.[method]?.responses[200]?.content['application/json']
+          .schema;
+      const fields =
+        schema?.properties?.data?.properties?.providers?.items?.properties;
+      expect(fields).toHaveProperty('apiKeyConfigured');
+      expect(fields).not.toHaveProperty('apiKey');
+      expect(fields).not.toHaveProperty('encryptedApiKey');
+    }
+  });
   it('官网仅公开两个匿名 GET，管理读写声明 Bearer 和修订冲突', async () => {
     const response = await createApp(undefined, { docsEnabled: true }).handle(
       new Request('http://localhost/docs/json'),
@@ -112,6 +159,17 @@ describe('在线 OpenAPI 文档开关', () => {
       paths: Record<string, Record<string, unknown>>;
     };
     const path = spec.paths['/api/v1/account/ai-points'];
+    expect(spec.paths['/api/v1/account/ai/chat']).toMatchObject({
+      post: {
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: { content: { 'text/event-stream': expect.any(Object) } },
+          402: expect.any(Object),
+          409: expect.any(Object),
+          429: expect.any(Object),
+        },
+      },
+    });
     expect(Object.keys(path ?? {})).toEqual(['get']);
     expect(path?.get).toMatchObject({
       security: [{ bearerAuth: [] }],

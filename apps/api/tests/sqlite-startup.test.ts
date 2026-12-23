@@ -53,6 +53,11 @@ describe('SQLite 启动版本检查只读且不自动迁移', () => {
     'drop table vector_request',
     'drop table vector_document',
     'drop table vector_settings',
+    'drop table ai_provider',
+    'drop table ai_provider_usage',
+    'drop table ai_settings',
+    'alter table ai_settings drop column max_output',
+    'alter table ai_provider drop column paused',
   ])('不完整结构明确拒绝：%s', async (statement) => {
     await store.transaction(async (tx) => {
       await tx.run(sql.raw(statement));
@@ -113,7 +118,42 @@ const oldContentTables = () =>
     ),
   );
 
-it.each([3, 4, 5, 6, 7, 8, 11])(
+it('升级 0014 保留生成模型和站点，商业价格不填入默认值', async () => {
+  await openPreviousVersion(14);
+  const id = randomUUID();
+  await store.transaction(async (tx) => {
+    await tx.run(
+      sql`insert into ai_settings (id, revision, enabled, model) values (1, 3, 0, 'example')`,
+    );
+    await tx.run(
+      sql`insert into ai_provider (id,name,base_url,model,encrypted_api_key,priority,timeout_ms,enabled) values (${id},'测试','https://example.test/v1','example','fixture',1,8000,1)`,
+    );
+  });
+  expect(await upgradeSqliteDatabase(path)).toBe(true);
+  await assertSqliteSchemaCurrent(store);
+  expect(
+    await store.transaction((tx) =>
+      tx.all(
+        sql`select revision,model,input_rate,output_rate,concurrency from ai_settings`,
+      ),
+    ),
+  ).toEqual([
+    {
+      revision: 3,
+      model: 'example',
+      input_rate: null,
+      output_rate: null,
+      concurrency: 2,
+    },
+  ]);
+  expect(
+    await store.transaction((tx) =>
+      tx.all(sql`select id,paused,cooldown_until from ai_provider`),
+    ),
+  ).toEqual([{ id, paused: 0, cooldown_until: null }]);
+});
+
+it.each([3, 4, 5, 6, 7, 8, 11, 13, 14, 15])(
   '从迁移 %i 显式升级保留域名和账号的通知版本',
   async (version) => {
     await openPreviousVersion(version);

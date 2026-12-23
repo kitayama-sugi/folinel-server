@@ -34,6 +34,126 @@ async function logout(page: Page) {
   ).toBeVisible()
 }
 
+test("AI 用量：切换月份、核对站点账单、显示每千点成本", async ({ page }) => {
+  await login(page)
+  await page.getByRole("link", { name: "AI 用量与成本" }).click()
+  await expect(page.getByText("本月暂无站点调用")).toBeVisible()
+  let costFen: number | null = null
+  const providerId = crypto.randomUUID()
+  await page.route("**/ai-usage?month=2025-02", (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          month: "2025-02",
+          users: 1,
+          daily: [
+            {
+              day: "2025-02-01",
+              requests: 2,
+              completed: 1,
+              failed: 1,
+              pending: 0,
+              cancelled: 0,
+              inputCharacters: 1000,
+              outputCharacters: 120,
+              chargedUnits: 500000,
+            },
+          ],
+          providers: [
+            {
+              month: "2025-02",
+              providerId,
+              name: "测试站",
+              calls: 3,
+              tests: 1,
+              failed: 1,
+              cancelled: 0,
+              inputCharacters: 1100,
+              outputCharacters: 130,
+              firstTextMs: 1200,
+              firstTextCount: 2,
+              latencyMs: 3600,
+              revision: 0,
+              costFen,
+            },
+          ],
+        },
+      },
+    })
+  )
+  await page.route("**/ai-usage/cost", (route) => {
+    const body = route.request().postDataJSON()
+    expect(body).toEqual({
+      month: "2025-02",
+      providerId,
+      costFen: 125,
+      revision: 0,
+    })
+    costFen = body.costFen
+    return route.fulfill({ json: { data: body } })
+  })
+  await page.getByLabel("统计月份").fill("2025-02")
+  await expect(page.getByText("待核账", { exact: true })).toBeVisible()
+  await page.getByRole("button", { name: "录入账单" }).click()
+  await page.getByLabel("账单金额（元）").fill("1.25")
+  await page.getByRole("button", { name: "保存账单" }).click()
+  await expect(page.getByText("¥2.50", { exact: true })).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth
+    )
+  ).toBe(true)
+})
+
+test("AI 生成服务：统一模型、计费、排序、密钥及停用", async ({ page }) => {
+  await login(page)
+  await page.getByRole("link", { name: "AI 生成服务" }).click()
+  const save = async () => {
+    await page.getByRole("button", { name: "保存配置" }).click()
+    await page.getByRole("button", { name: "确认保存" }).click()
+    await expect(page.getByText("AI 生成配置已保存")).toBeVisible()
+  }
+  await page.getByLabel("开启官方 AI").check()
+  await page.getByLabel("统一模型").fill("example-1")
+  await page.getByLabel("输入单价").fill("5")
+  await page.getByLabel("输出单价").fill("9")
+  await page.getByLabel("单次输出上限").fill("1200")
+  for (const name of ["first", "second"]) {
+    await page.getByRole("button", { name: "添加站点" }).click()
+    await page.getByLabel("站点名称").last().fill(name)
+    await page
+      .getByLabel("接口地址")
+      .last()
+      .fill(`https://${name}.example.test/v1`)
+    await page.getByLabel("API Key").last().fill(crypto.randomUUID())
+  }
+  await page.getByLabel("上游模型标识").last().fill("other")
+  await page.getByRole("button", { name: "保存配置" }).click()
+  await expect(page.getByText(/站点模型必须与统一模型一致/)).toBeVisible()
+  await page.getByLabel("上游模型标识").last().fill("vendor/example-1")
+  await page.getByRole("button", { name: "上移站点 2" }).click()
+  await save()
+  await page.reload()
+  await expect(page.getByLabel("站点名称").first()).toHaveValue("second")
+  await expect(page.getByLabel("API Key").first()).toHaveValue("")
+  await expect(page.getByLabel("单次输出上限")).toHaveValue("1200")
+  await expect(page.getByLabel("输入单价")).toHaveValue("5")
+  await page.route("**/ai-providers/*/test", (route) =>
+    route.fulfill({ json: { data: { firstTextMs: 40, latencyMs: 80 } } })
+  )
+  await page.getByRole("button", { name: "测试连接" }).first().click()
+  await expect(page.getByText(/首字 40 ms/)).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth
+    )
+  ).toBe(true)
+  await page.getByLabel("开启官方 AI").uncheck()
+  await save()
+})
+
 test("向量服务：新增、排序、保存、刷新不回显密钥，允许清空站点", async ({
   page,
 }) => {
@@ -246,6 +366,7 @@ test("用户停用恢复、管理员任免及停用仍撤销基础会话", async
 
 test("普通管理员限制、窄屏深色与普通账号拒绝", async ({ page }) => {
   await login(page, "manager")
+  await expect(page.getByRole("link", { name: "AI 用量与成本" })).toHaveCount(0)
   await expect(page.getByRole("link", { name: "官网配置" })).toHaveCount(0)
   await expect(
     page.getByRole("heading", { name: "用户管理", exact: true })

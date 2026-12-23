@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, eq, gte, sql } from 'drizzle-orm';
+import { and, eq, gte, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { SqliteTransaction } from '../../db/sqlite/client';
 import { type Database, db } from '../../db/sqlite/runtime';
@@ -7,6 +7,7 @@ import {
   aiLedger,
   aiPeriod,
   aiRequest,
+  aiSettings,
   aiSubscription,
   membership,
 } from '../../db/sqlite/schema';
@@ -87,6 +88,10 @@ export async function ensurePeriod(
   if (!period) throw new Error('AI 月度额度未保存。');
   return period;
 }
+export async function currentPricing(tx: SqliteTransaction) {
+  const [settings] = await tx.select().from(aiSettings);
+  return readAiPricing(process.env, settings);
+}
 export async function getOwnAiPoints(
   authorization: string,
   options: Options = {},
@@ -94,7 +99,7 @@ export async function getOwnAiPoints(
   return withAiOwner(authorization, options, async (tx, locked) => {
     const now = options.now ?? new Date();
     const entitlement = await readEntitlement(tx, locked.actor.id, now);
-    const pricing = readAiPricing();
+    const pricing = await currentPricing(tx);
     const period = entitlement.eligible
       ? await ensurePeriod(tx, locked.actor.id, now, pricing)
       : null;
@@ -134,6 +139,17 @@ export async function reserveAiPoints(
   input: z.infer<typeof reservationInput>,
   options: Options = {},
 ) {
+  return withAiOwner(authorization, options, async (tx, locked) =>
+    reserveInTransaction(tx, locked.actor.id, input, options.now ?? new Date()),
+  );
+}
+export async function reserveInTransaction(
+  tx: SqliteTransaction,
+  userId: string,
+  input: z.infer<typeof reservationInput>,
+  now: Date,
+  pricingOverride?: AiPricing,
+) {
   const parsed = reservationInput.safeParse(input);
   if (!parsed.success) throw new AiRejected('invalid');
   const value = parsed.data;
@@ -143,78 +159,74 @@ export async function reserveAiPoints(
   const digest = createHash('sha256')
     .update(JSON.stringify([value.inputText, value.maxOutputCharacters]))
     .digest('hex');
-  return withAiOwner(authorization, options, async (tx, locked) => {
-    const userId = locked.actor.id;
-    const [existing] = await tx
-      .select()
-      .from(aiRequest)
-      .where(
-        and(
-          eq(aiRequest.userId, userId),
-          eq(aiRequest.requestId, value.requestId),
-        ),
-      );
-    if (existing) {
-      if (existing.digest !== digest) throw new AiRejected('conflict');
-      return { request: existing, replayed: true };
-    }
-    const now = options.now ?? new Date();
-    if (!(await readEntitlement(tx, userId, now)).eligible)
-      throw new AiRejected('membership_required');
-    const pricing = readAiPricing();
-    const period = await ensurePeriod(tx, userId, now, pricing);
-    const inputUnits = inputCharacters * pricing.inputRate;
-    const available =
-      period.grantedUnits - period.reservedUnits - period.spentUnits;
-    const outputLimit = Math.min(
-      value.maxOutputCharacters,
-      Math.floor((available - inputUnits) / pricing.outputRate),
+  const [existing] = await tx
+    .select()
+    .from(aiRequest)
+    .where(
+      and(
+        eq(aiRequest.userId, userId),
+        eq(aiRequest.requestId, value.requestId),
+      ),
     );
-    if (outputLimit < 1) throw new AiRejected('insufficient');
-    const reservedUnits = inputUnits + outputLimit * pricing.outputRate;
-    const [changed] = await tx
-      .update(aiPeriod)
-      .set({ reservedUnits: sql`${aiPeriod.reservedUnits} + ${reservedUnits}` })
-      .where(
-        and(
-          eq(aiPeriod.id, period.id),
-          gte(
-            sql`${aiPeriod.grantedUnits} - ${aiPeriod.reservedUnits} - ${aiPeriod.spentUnits}`,
-            reservedUnits,
-          ),
+  if (existing) {
+    if (existing.digest !== digest) throw new AiRejected('conflict');
+    return { request: existing, replayed: true };
+  }
+  if (!(await readEntitlement(tx, userId, now)).eligible)
+    throw new AiRejected('membership_required');
+  const pricing = pricingOverride ?? (await currentPricing(tx));
+  const period = await ensurePeriod(tx, userId, now, pricing);
+  const inputUnits = inputCharacters * pricing.inputRate;
+  const available =
+    period.grantedUnits - period.reservedUnits - period.spentUnits;
+  const outputLimit = Math.min(
+    value.maxOutputCharacters,
+    Math.floor((available - inputUnits) / pricing.outputRate),
+  );
+  if (outputLimit < 1) throw new AiRejected('insufficient');
+  const reservedUnits = inputUnits + outputLimit * pricing.outputRate;
+  const [changed] = await tx
+    .update(aiPeriod)
+    .set({ reservedUnits: sql`${aiPeriod.reservedUnits} + ${reservedUnits}` })
+    .where(
+      and(
+        eq(aiPeriod.id, period.id),
+        gte(
+          sql`${aiPeriod.grantedUnits} - ${aiPeriod.reservedUnits} - ${aiPeriod.spentUnits}`,
+          reservedUnits,
         ),
-      )
-      .returning();
-    if (!changed) throw new AiRejected('insufficient');
-    const [request] = await tx
-      .insert(aiRequest)
-      .values({
-        userId,
-        requestId: value.requestId,
-        digest,
-        periodId: period.id,
-        state: 'reserved',
-        inputCharacters,
-        outputLimit,
-        inputRate: pricing.inputRate,
-        outputRate: pricing.outputRate,
-        priceVersion: pricing.version,
-        reservedUnits,
-        createdAt: now,
-      })
-      .returning();
-    if (!request) throw new Error('AI 预留请求未保存。');
-    await tx.insert(aiLedger).values({
+      ),
+    )
+    .returning();
+  if (!changed) throw new AiRejected('insufficient');
+  const [request] = await tx
+    .insert(aiRequest)
+    .values({
       userId,
+      requestId: value.requestId,
+      digest,
       periodId: period.id,
-      requestId: request.id,
-      phase: 'reserve',
-      reservedDelta: reservedUnits,
-      spentDelta: 0,
+      state: 'reserved',
+      inputCharacters,
+      outputLimit,
+      inputRate: pricing.inputRate,
+      outputRate: pricing.outputRate,
+      priceVersion: pricing.version,
+      reservedUnits,
       createdAt: now,
-    });
-    return { request, replayed: false };
+    })
+    .returning();
+  if (!request) throw new Error('AI 预留请求未保存。');
+  await tx.insert(aiLedger).values({
+    userId,
+    periodId: period.id,
+    requestId: request.id,
+    phase: 'reserve',
+    reservedDelta: reservedUnits,
+    spentDelta: 0,
+    createdAt: now,
   });
+  return { request, replayed: false };
 }
 const completionInput = z
   .object({
@@ -251,7 +263,16 @@ export async function finishAiRequest(
         request.outputCharacters !== outputCharacters
       )
         throw new AiRejected('conflict');
-      return request;
+      const [balance] = await tx
+        .select()
+        .from(aiPeriod)
+        .where(eq(aiPeriod.id, request.periodId));
+      if (!balance) throw new Error('AI 额度周期不存在。');
+      return {
+        ...request,
+        remainingUnits:
+          balance.grantedUnits - balance.spentUnits - balance.reservedUnits,
+      };
     }
     const now = options.now ?? new Date();
     const released =
@@ -297,6 +318,37 @@ export async function finishAiRequest(
       spentDelta: chargedUnits,
       createdAt: now,
     });
-    return saved;
+    return {
+      ...saved,
+      remainingUnits:
+        period.grantedUnits - period.spentUnits - period.reservedUnits,
+    };
   });
+}
+
+// 生成总时限 180 秒，额外留出结算时间；复用终态事务确保原周期与流水一致。
+export async function releaseExpiredChats(database: Database, now: Date) {
+  const rows = await database.transaction((tx) =>
+    tx
+      .select({ id: aiRequest.id, userId: aiRequest.userId })
+      .from(aiRequest)
+      .where(
+        and(
+          eq(aiRequest.state, 'reserved'),
+          lte(aiRequest.createdAt, new Date(now.getTime() - 300000)),
+        ),
+      )
+      .limit(100),
+  );
+  for (const row of rows) {
+    try {
+      await finishAiRequest(
+        { ...row, outputText: '', outcome: 'failed' },
+        { database, now },
+      );
+    } catch (error) {
+      if (!(error instanceof AiRejected && error.reason === 'conflict'))
+        throw error;
+    }
+  }
 }

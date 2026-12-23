@@ -1,9 +1,3 @@
-import {
-  createCipheriv,
-  createDecipheriv,
-  hkdfSync,
-  randomBytes,
-} from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { createTransactionAuth } from '../../auth/config';
@@ -19,42 +13,15 @@ import {
   vectorProvider,
   vectorSettings,
 } from '../../db/sqlite/schema';
+import { providerKeys } from '../../libs/provider-keys';
 import { dimensions, type VectorDraft, VectorError } from './model';
 import { postEmbeddings } from './transport';
 
 type Provider = typeof vectorProvider.$inferSelect;
-function secret() {
-  const value = process.env.BETTER_AUTH_SECRET;
-  if (!value || value.length < 32)
-    throw new VectorError('VECTOR_NOT_CONFIGURED');
-  return Buffer.from(
-    hkdfSync('sha256', value, 'folinel', 'vector-provider-v1', 32),
-  );
-}
-function identity(row: Pick<Provider, 'id' | 'baseUrl'>) {
-  return Buffer.from(JSON.stringify([row.id, row.baseUrl]));
-}
-function seal(row: Pick<Provider, 'id' | 'baseUrl'>, value: string) {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', secret(), iv);
-  cipher.setAAD(identity(row));
-  const data = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
-  return Buffer.concat([iv, cipher.getAuthTag(), data]).toString('base64url');
-}
-function open(row: Provider) {
-  const data = Buffer.from(row.encryptedApiKey, 'base64url');
-  const decipher = createDecipheriv(
-    'aes-256-gcm',
-    secret(),
-    data.subarray(0, 12),
-  );
-  decipher.setAAD(identity(row));
-  decipher.setAuthTag(data.subarray(12, 28));
-  return Buffer.concat([
-    decipher.update(data.subarray(28)),
-    decipher.final(),
-  ]).toString('utf8');
-}
+const { seal, open } = providerKeys(
+  'vector-provider-v1',
+  () => new VectorError('VECTOR_NOT_CONFIGURED'),
+);
 async function authorize(
   tx: SqliteTransaction,
   actor: ManagementInput,

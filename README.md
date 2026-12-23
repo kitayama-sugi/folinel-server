@@ -1,6 +1,6 @@
 # Folinel Server
 
-Folinel 提供账号登录、会员兑换、阅读内容跨端同步和 Pro+ 向量检索。Bun / Elysia API 和 React 管理后台共用一个发布版本；内容使用 **crdt_lf 5.5.0**，由独立 Dart 服务持久化并同步。Caddy 提供 HTTPS、HTTP 推拉与 SSE 代理。
+Folinel 提供账号登录、会员兑换、阅读内容跨端同步、Pro+ 官方 AI 问答和向量检索。Bun / Elysia API 和 React 管理后台共用一个发布版本；内容使用 **crdt_lf 5.5.0**，由独立 Dart 服务持久化并同步。Caddy 提供 HTTPS、HTTP 推拉与 SSE 代理。
 
 不再使用 Turso、设备绑定、登录台数限制或设备／会话管理界面。保留基础登录、退出、扫码授权和账号安全撤销。客户端 ZIP 导入／导出及自动备份已经移除；旧内容不迁入 CRDT。
 
@@ -101,11 +101,84 @@ curl -fsSI https://admin.whispera.ink/
 
 两个服务每分钟向 journald 输出一条聚合 JSON，不开放指标接口。用 `journalctl -u folinel -u folinel-crdt --since '10 min ago' -g '_metrics' -o cat` 查看。`rssBytes`、等待数、活动请求或连接和空闲缓存为瞬时值；请求数、累计耗时、排队时间、容量拒绝数和拉取页数／未压缩 JSON 字节数从进程启动起累计。两次采样的 `waitUs` 差值除以 `started` 差值得到平均排队微秒数，`syncElapsedUs` 与 `syncRequests` 同理。混合快照与增量的旧格式拉取计为快照页，空拉取不计下载页数。
 
+### 隔离压测与晚高峰复跑
+
+`deploy/loadtest/night.py` 从本机自动编译测试客户端、上传 `git archive HEAD` 的服务端副本、按计划建立合成账号及每账号两条基础会话，运行后清理隔离目录和测试服务。只使用 `72.18.200.218:18843` 与独立 CA；不读取正式密钥或数据库、不修改正式 Caddy／防火墙。服务端副本应与正式发布版本对应；本地未提交的业务修改不带入服务端。测试工具自身从当前工作区读取。需要本机 Dart、Python 3、Git 和免密 `ssh root@72.18.200.218`，无需 AI 在场。
+
+在本机仓库根目录运行 40 分钟稳态基准（另有约 4–5 分钟爬坡及准备时间）：
+
+```bash
+python3 deploy/loadtest/night.py \
+  --output "$HOME/folinel-loadtests/$(date +%Y%m%d-%H%M%S)-baseline" \
+  --users 1000 --seconds 2400 --interval 30 --ramp-seconds 240
+```
+
+真实丢包使用 `tc netem`、`unshare -Urn` 与 `slirp4netns`，只作用于独立客户端命名空间的 `tap0` 发送方向（包括 TCP ACK），不是公网双向丢包模拟。宿主网卡、路由和服务器不加丢包。Debian / Ubuntu 缺工具时在终端执行 `sudo apt install iproute2 slirp4netns`，密码只在终端输入；`tc` 会自动检查 `/usr/sbin/tc`。系统需允许普通用户创建用户／网络命名空间。丢包模式的 0% 也经过 slirp，必须与同一模式的后续档比较，不能把它当作无包装器的原始网络性能。
+
+先固定较低并发，再增加丢包率；不要同时增加两者：
+
+```bash
+python3 deploy/loadtest/night.py \
+  --output "$HOME/folinel-loadtests/$(date +%Y%m%d-%H%M%S)-loss" \
+  --users 25 --seconds 90 --interval 5 --ramp-seconds 5 \
+  --loss-rates 0,1,3,5,10,20,30,50,70,90,100 --probe
+```
+
+并发分档固定业务频率，依次测试 500／750／1000／1250／1500／2000／2500／3000／4000 账号，每账号两条 SSE；500／750 档目标稳态 300 秒，其余档 120 秒：
+
+```bash
+python3 deploy/loadtest/night.py \
+  --output "$HOME/folinel-loadtests/$(date +%Y%m%d-%H%M%S)-concurrency" \
+  --plan deploy/loadtest/concurrency-plan.json --probe
+```
+
+结果目录的 `results/stage-N.json`、`results/*-metrics.jsonl`、`results/run-summary.json` 和 `session.json` 分别记录业务／延迟、两端资源、档位分类和清理结果；`prepare.log` 与 `run.log` 用于排错。输出目录必须新建且位于源码仓库外；临时账号凭据权限 0600，结束时删除。严格模式质量失败返回非零，仍清理；`--probe` 表示探测流程可继续质量退化档，不表示这些档验收通过，必须查看 `strictPassed` 与分类。要提前停止，在运行终端按一次 `Ctrl+C`，等待报告和清理完成；不要用 `kill -9` 或同时运行多轮测试。
+
+正文为每篇 20 KiB 合成私有 Markdown，覆盖文章、划线、想法、整篇笔记和删除，双设备交替操作并校验通知拉取与一致性。大档每账号名义操作间隔 30 秒，每设备 60 秒，实际还含请求和校验耗时；客户端非 SSE HTTP 最多并发 64，服务端同步并发仍为 16。测试 SSE 上限仅在副本设为 `max(2500, 账号数 × 2 + 500)`，正式 512 不变。测试 API／CRDT／Caddy 分别限制 512／1536／1024 MiB，整机保护仍先于这些上限生效。
+
+服务器可用内存低于 768 MiB、CPU 持续超过 85%、正式 PID／健康异常或测试服务退出时自动停载；本机可用内存低于 2 GiB 或 CPU 持续超过 85% 也停载。资源统计包含整机其它负载；丢包模式客户端 RSS 包含客户端和网络辅助进程。严格模式任一档存在最终 HTTP／业务／正文／一致性／通知失败，或未达到完整 SSE 目标，就不再升档；`--probe` 只允许质量退化继续，不放宽资源和正式服务保护。**质量退化、初始化局部失败、资源保护停止和有限重试后无业务成功不是同一结论**，不能为了找故障上限而让正式用户受影响。复跑入口最多测试 4000 账号／8000 SSE，此有界范围不代表物理最大并发；晚高峰影响主要是网络路径，应与非高峰同参数基准对比。
+
+2026-12-22 非高峰记录见 [脱敏结果](deploy/loadtest/20261222-results.json)：500 账号／1000 SSE 复测稳态 5 分钟严格通过；1000 账号／2000 SSE 最后完整进度达到 44 分钟，47450 次业务成功、一致性失败 0，但有 4 次通知等待超时。后者按用户要求提前结束，仅保留进度与资源采样，没有最终延迟 JSON，不宣称一小时或零失败验收通过。正式服务 PID 与健康保持正常。
+
+补做的丢包升档记录见 [丢包实测](deploy/loadtest/20261222-loss-results.json)：25 账号／50 SSE、每账号约 5 秒一次业务，各档目标稳态 90 秒。最高零最终失败档为 60%（同步 P95 约 36 秒，明显变慢）；70% 仍有 31 次业务成功，但只有 42/50 条 SSE、5 次最终 HTTP 失败和 5 次通知超时；80%／90%／100% 健康探针各 6 次尝试后失败，未能进入业务阶段。得到的是零最终失败边界 60%–70%、本次可初始化业务边界 70%–80%，不是精确长期可靠性或双向公网丢包保证。保留首轮单次探针失败及旧客户端退出异常，修复后复测，不将工具故障当作服务端上限。
+
+补做的 [并发实测](deploy/loadtest/20261222-concurrency-results.json) 中，500 账号／1000 SSE 再次完成 5 分钟严格复测：全部 500 账号有成功业务，4749 次业务成功、所有最终失败为零，同步 P95／P99 为 5.63／7.85 秒。750 档因远端关闭监控 SSH 在稳态约 135 秒安全停载，未完成验收；1000 及以上有业务退化、覆盖不足或 403 访问异常，不能据此宣称服务器物理最大并发。正式全局 SSE 仍是 512，没有放开到测试配置。原始报告与汇总同时记录 HTTP 单次尝试和端到端同步的 P95／P99，短档尾延迟仅作参考，失败率、重试与业务覆盖单独验收。工具遇到 403 会停止升档并标记访问异常；监控断开仍安全停载，不绕过保护。
+
 官网与管理后台的 HTTPS 来源在认证配置中显式受信。`BETTER_AUTH_TRUSTED_ORIGINS` 支持逗号分隔的额外明确来源。仍保留 Better Auth 的 Origin／CSRF 校验，不为接入官网关闭安全检查。修改此配置后需正常更新并重启 API，无需迁移数据库。
 
 官网从 `/srv/folinel/site` 独立发布。升级时同步更新 API、管理后台和 `deploy/Caddyfile`，确认静态目录不再包含旧版 `/status` 页面，以免 Caddy 直接提供过期文件。
 
 浏览器扩展仅使用官网授权登录：插件创建 `/api/v1/auth/extension-login/requests`，打开固定 `/extension-authorize?user_code=...` 页面；官网以本人 Bearer 查看、明确批准或拒绝 `/api/v1/account/extension-login/{review,approve,deny}`，插件每5秒领取 `/api/v1/auth/extension-login/poll`。请求5分钟有效，私有 `deviceCode` 不进入 URL，领取创建独立基础会话，不转交官网原 token。关闭弹窗后可恢复；领取响应丢失需重新发起。复用现有授权表，无新数据库迁移；发布时配套更新相邻 `lateron-extension` 与 `lateron-website` 静态产物。插件不再提供邮箱密码或扫码入口，桌面 App 的扫码接口保留。
+
+## Pro+ 官方 AI 生成服务
+
+已有账号库按 `existing` 流程停服显式升级，同步发布 API 和管理后台。`0014_ai_providers` 新增 `ai_settings` 和 `ai_provider`，`0015_ai_chat` 增加限额、单价、站点故障状态和预留请求索引，`0016_ai_usage` 新增站点月度统计表和请求时间索引。初始关闭，没有默认模型、密钥或商业价格。升级后配套发布 Flutter 客户端。
+
+1. 设置 `AI_MONTHLY_POINTS`（每月点数，正整数），重启 API。超级管理员进入「AI 生成服务」，填写统一模型、单价和兼容 OpenAI Chat Completions 的 HTTPS 站点。建议先关闭全局开关保存并测试，核对供应商数据留存政策、费用和模型后再开启。
+2. 输入 / 输出每千个非空白 Unicode 码点的单价 `inputRate` / `outputRate` 分别为 1–1000000 整数，留空（`null`）沿用 `AI_INPUT_POINTS_PER_1000_CHARS` / `AI_OUTPUT_POINTS_PER_1000_CHARS`。缺少有效配置时拒绝付费请求。向量服务共用月度余额，向量单价单独设置。修改单价仅影响新预留。
+3. 单次 `maxInput` 默认 50000，最多 200000；`maxOutput` 默认 8000，最多 32000；每账号 `concurrency` 默认 2，范围 1–8。上游必须支持 `stream: true`、`max_tokens` 和标准 SSE。按可负担的输出字数限制上游 Token 数，实际输出可能因分词、推理或站点限制提前结束。服务端同时按字数截断。
+
+### 管理接口
+
+- `GET /api/admin/v1/ai-providers` 读取修订号 `revision`、全局开关 `enabled`、统一模型 `model` 和按优先级排列的 `providers`。初始修订号 `0`，模型 `null`。
+- `PUT /api/admin/v1/ai-providers` 按修订号整体替换。必须指定统一模型，最多 10 个站点；开启时至少启用一个。站点包含 UUID `id`、`name`、HTTPS 公网域名和 API 前缀 `baseUrl`（如 `https://api.example.com/v1`）、`model`、`enabled`、唯一 `priority`（1–1000，越小越优先）、首字时限 `timeoutMs`（1000–30000）和只写的 `apiKey`。站点模型可增加命名空间，如 `vendor/Example-1` 对应 `example-1`，末段忽略大小写必须一致。保留原 ID 和地址时可省略密钥，新增或换址须填写。不要回传只读的 `apiKeyConfigured`。密钥由 `BETTER_AUTH_SECRET` 派生的独立密钥加密，更换后须重新录入。修订冲突返回 409，请重新读取。
+- `POST /api/admin/v1/ai-providers/{id}/test` 无需正文，可测试已保存的停用站点。只向选定站点的 `/chat/completions` 发送固定短消息（`stream: true`、`max_tokens: 32`），要求收到非空文本和 `[DONE]`，总时限 45 秒。只返回首字耗时 `firstTextMs` 和总耗时 `latencyMs`，不扣会员点数，**可能产生上游费用**。每位超管每分钟最多 20 次。测试无法证明上游实际使用的模型，需另行向供应商确认。
+
+站点 `paused`、`cooldownUntil` 为只读状态。首字前连接失败、超时、限流或服务异常会冷却 60 秒并尝试下一站。HTTP 401、402、403 和明确返回 `insufficient_quota` 的 429 暂停该站，检查密钥和余额后测试成功可恢复；更换密钥或模型也会重置状态。400、413、422 直接拒绝，不切站。首字后不切站。一次请求可能把相同内容发给多个供应商并产生多次上游费用，会员只结算一次。客户端提交前应告知用户内容用途和接收方。
+
+### 会员流式问答
+
+Flutter「设置 → AI 服务」选择官方 AI 并保存后生效，原有自定义配置保留在设备安全存储。`GET /api/v1/account/ai-points` 返回本人资格、价格、可用与预留点数、当前周期。Flutter 发送可选 `task`：`article`、`partial`、`selection`、`summaryPart`、`synthesis`。服务端为对应阅读任务添加固定指令，指令不扣会员点数。长文分段和最终合并分别请求和结算；客户端不自动重发。已完成问答与短引用仍随账号同步。
+
+`POST /api/v1/account/ai/chat` 使用本人 Bearer，JSON 为 `{ requestId, messages: [{ role, content }] }`。每次用全新 UUID；同账号已预留过的编号不可重用，无回放。消息 1–64 条，角色为 `user` 或 `assistant`，末条为 `user`，总长不超过 400000 个 UTF-16 代码单元。历史、问题、引用及实际回答按非空白码点计费，生成服务不保存消息或回答原文。每账号每分钟最多 30 次，总时限 180 秒。仅限 Pro+（403），余额不足 402，重复编号 409，参数错误 422，超限 429，未配置或上游不可用 503。
+
+首字起返回 `text/event-stream`。`delta` 的 JSON 为 `{ text }`，收到 `done`（`{ chargedUnits, remainingUnits, truncated }`）才表示已结算完成。每 1000 单位为 1 点，余额为原周期扣除其他预留后的可用值。收到 `error`（`{ code, message }`）或异常断流不要保存为完整回答，结算不明时通过 `GET /api/v1/account/ai-points` 核对。上游失败退还预留；客户端断开时，首字前免费，首字后按输入及服务端已经发出的文字结算。服务异常退出遗留的预留每分钟分批回收超过 5 分钟的记录。
+
+### 用量与成本
+
+超级管理员在「AI 用量与成本」按上海自然月核账。`GET /api/admin/v1/ai-usage?month=YYYY-MM` 返回去重账号数、每日请求和每站月度汇总。会员按预留时间统计，扣点取实际结算值；各站按尝试开始时间统计，含失败、取消、测试、重试和平台指令。首字平均耗时只计返回过文字的调用。统计不含向量服务、个人标识或消息原文。站点统计从升级后开始，异常退出或统计写入失败可能漏记，站点删除后仍可核账。不同供应商请使用独立站点 ID，同月相同 ID 合并统计。
+
+按各站实际账单手工录入人民币总费用，包含测试及切换成本。`PUT /api/admin/v1/ai-usage/cost` 接收 `{ month, providerId, revision, costFen }`，金额按整数分保存，`0` 表示免费，`null` 表示待核账。仅可编辑当月有调用记录的站点，修订冲突返回 409，刷新后重新核对。修改与审计同事务。每次调用成本是月账单除以该站调用数；全部已录入且有扣点时，每千点成本为总费用除以实际扣点再乘 1000。账单不调整会员点数。
 
 ## Pro+ 向量服务
 

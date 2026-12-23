@@ -18,9 +18,22 @@ class ExtensionLibrary {
   late final rows = visibleRows(view.rows);
   final events = <LibraryEvent>[];
 
+  bool _alive(String name, Object? id) => rows[rowKey(name, [id])] != null;
+
   Iterable<Row> table(String name) => rows.entries
       .where((e) => e.key.startsWith('["$name",'))
-      .map((e) => e.value);
+      .map((e) => e.value)
+      .where(
+        (row) => switch (name) {
+          'entry_folders' =>
+            _alive('library_entries', row['entry_id']) &&
+                _alive('folders', row['folder_id']),
+          'entry_tags' =>
+            _alive('library_entries', row['entry_id']) &&
+                _alive('tags', row['tag_id']),
+          _ => true,
+        },
+      );
 
   List<Row> articles({bool reader = false}) {
     final entries = <String, Row>{};
@@ -56,15 +69,11 @@ class ExtensionLibrary {
   }
 
   void apply(Row op) {
-    final rawId = _text(op['entry']);
-    final id = view.aliases[rawId] ?? rawId;
     final time = op['time'];
     if (time is! int || time <= 0 || time > 9007199254740991) {
       throw const FormatException('保存时间无效');
     }
     final seconds = time ~/ 1000000;
-    final entryKey = rowKey('library_entries', [id]);
-    final entry = rows[entryKey];
     void put(
       String name,
       List<Object?> keys,
@@ -81,6 +90,53 @@ class ExtensionLibrary {
       }
       events.add(rowEvent(name, keys, fields, time, create: create));
     }
+
+    if (op['type'] == 'folderCreate') {
+      final folderId = _text(op['id']);
+      final name = _text(op['name']).trim();
+      if (name.isEmpty) throw const FormatException('文件夹名称无效');
+      final rawParent = op['parentId'];
+      final parentId = rawParent == null ? null : _text(rawParent);
+      if (parentId == folderId) throw const FormatException('父文件夹无效');
+      final folderKey = rowKey('folders', [folderId]);
+      if (rows[folderKey] != null) return;
+      if ((view.rows[folderKey]?['_alive']?[0] ?? 0) >= time) return;
+      if (parentId != null && rows[rowKey('folders', [parentId])] == null) {
+        return;
+      }
+      put(
+        'folders',
+        [folderId],
+        {
+          'id': folderId,
+          'parent_id': parentId,
+          'name': name,
+          'created_at': seconds,
+        },
+        create: true,
+      );
+      return;
+    }
+    if (op['type'] == 'tagCreate') {
+      final tagId = _text(op['id']);
+      final name = _text(op['name']).trim();
+      if (name.isEmpty) throw const FormatException('标签名称无效');
+      final tagKey = rowKey('tags', [tagId]);
+      if (rows[tagKey] != null) return;
+      if ((view.rows[tagKey]?['_alive']?[0] ?? 0) >= time) return;
+      put(
+        'tags',
+        [tagId],
+        {'id': tagId, 'name': name, 'created_at': seconds},
+        create: true,
+      );
+      return;
+    }
+
+    final rawId = _text(op['entry']);
+    final id = view.aliases[rawId] ?? rawId;
+    final entryKey = rowKey('library_entries', [id]);
+    final entry = rows[entryKey];
 
     if (op['type'] == 'delete') {
       // 重试旧删除时，不得级联删除后来重新收藏的文章下的新记录。
@@ -163,6 +219,46 @@ class ExtensionLibrary {
       return;
     }
     if (entry == null) return; // 另一端已删除。只有显式保存可以重新创建文章。
+    if (op['type'] == 'folder') {
+      final rawFolder = op['folder'];
+      final key = rowKey('entry_folders', [id]);
+      if (rawFolder == null) {
+        if (rows[key] != null && (view.rows[key]?['_alive']?[0] ?? 0) < time) {
+          put('entry_folders', [id], null);
+        }
+        return;
+      }
+      final folderId = _text(rawFolder);
+      if (rows[rowKey('folders', [folderId])] == null) return;
+      if (rows[key]?['folder_id'] == folderId) return;
+      put(
+        'entry_folders',
+        [id],
+        {'entry_id': id, 'folder_id': folderId},
+        create: true,
+      );
+      return;
+    }
+    if (op['type'] == 'tag') {
+      final tagId = _text(op['tag']);
+      final enabled = op['enabled'];
+      if (enabled is! bool) throw const FormatException('标签状态无效');
+      final key = rowKey('entry_tags', [id, tagId]);
+      if (enabled) {
+        if (rows[rowKey('tags', [tagId])] == null) return;
+        if (rows[key] != null) return;
+        put(
+          'entry_tags',
+          [id, tagId],
+          {'entry_id': id, 'tag_id': tagId},
+          create: true,
+        );
+      } else if (rows[key] != null &&
+          (view.rows[key]?['_alive']?[0] ?? 0) < time) {
+        put('entry_tags', [id, tagId], null);
+      }
+      return;
+    }
     if (op['type'] == 'flag') {
       final field = op['field'];
       final value = op['value'];

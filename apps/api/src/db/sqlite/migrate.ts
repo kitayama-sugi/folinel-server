@@ -76,6 +76,8 @@ export function migrationState(
       'vector_settings',
       'vector_request',
     );
+  if (recorded.length >= 15) tables.push('ai_provider', 'ai_settings');
+  if (recorded.length >= 17) tables.push('ai_provider_usage');
   return { tables, pending: recorded.length < expected.length };
 }
 
@@ -86,6 +88,12 @@ async function verifyHistory(tx: SqliteTransaction, allowUpgrade: boolean) {
   const { tables, pending } = migrationState(recorded, allowUpgrade);
   for (const table of tables)
     await tx.all(sql`select * from ${sql.identifier(table)} limit 0`);
+  if (recorded.length >= 16) {
+    await tx.all(
+      sql`select input_rate,output_rate,max_input,max_output,concurrency from ai_settings limit 0`,
+    );
+    await tx.all(sql`select paused,cooldown_until from ai_provider limit 0`);
+  }
   if ((await tx.all(sql`pragma foreign_key_check`)).length)
     throw new Error('SQLite 外键检查失败。');
   return pending;

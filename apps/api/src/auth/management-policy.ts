@@ -77,6 +77,7 @@ export async function requireAdminSession(
     auditEvent?: Array<'list'>;
     siteSettings?: Array<'read' | 'publish'>;
     vectorProvider?: Array<'read' | 'publish'>;
+    aiProvider?: Array<'read' | 'publish' | 'test'>;
     session?: Array<'list' | 'revoke'>;
     membership?: Array<'get'>;
     redemptionCode?: Array<'create' | 'list' | 'get' | 'disable'>;

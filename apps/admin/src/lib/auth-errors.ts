@@ -10,6 +10,12 @@ const messages: Record<string, string> = {
   VECTOR_KEY_REQUIRED: "新增站点或修改地址时需要重新填写 API Key。",
   VECTOR_UNAVAILABLE: "站点测试失败，请检查地址、密钥、模型和超时设置。",
   VECTOR_NOT_CONFIGURED: "服务端未完成向量服务配置。",
+  AI_CONFIG_CONFLICT: "其他管理员已更新生成服务，请撤销修改并刷新后重新编辑。",
+  AI_KEY_REQUIRED: "新增站点或修改地址时需要重新填写 API Key。",
+  AI_PROVIDER_UNAVAILABLE:
+    "未收到完整的流式回答，请检查地址、密钥、模型和首字时限。",
+  AI_PROVIDER_MISSING: "站点已删除，请刷新配置。",
+  AI_NOT_CONFIGURED: "密钥不可用，请核对服务端配置并重新填写 API Key。",
   SITE_SETTINGS_CONFLICT:
     "其他管理员已发布新配置。请先复制要保留的修改，再刷新页面核对。",
   INVALID_EMAIL_DOMAIN: "请输入域名，不要包含网址、邮箱或通配符。",

@@ -14,6 +14,8 @@ import {
   ShieldCheck,
   PanelsTopLeft,
   Waypoints,
+  Sparkles,
+  ChartColumn,
 } from "lucide-react"
 import { api, ApiError } from "@/lib/api"
 import { authClient } from "@/lib/auth-client"
@@ -29,7 +31,8 @@ import { CodesPage } from "./codes-page"
 import { DomainsPage } from "./domains-page"
 import { AuditPage } from "./audit-page"
 import { SiteSettingsPage } from "./site-settings-page"
-import { VectorSettingsPage } from "./vector-settings-page"
+import { ProviderSettingsPage } from "./provider-settings-page"
+import { AiUsagePage } from "./ai-usage-page"
 
 function SignOutButton() {
   const [busy, setBusy] = useState(false)
@@ -111,6 +114,8 @@ export function AdminSession() {
 }
 const pages = [
   { id: "site", label: "官网配置", icon: PanelsTopLeft },
+  { id: "ai", label: "AI 生成服务", icon: Sparkles },
+  { id: "ai-usage", label: "AI 用量与成本", icon: ChartColumn },
   { id: "vectors", label: "向量服务", icon: Waypoints },
   { id: "users", label: "用户管理", icon: Users },
   { id: "codes", label: "兑换码", icon: Ticket },
@@ -196,8 +201,10 @@ function Workspace({ profile }: { profile: AdminProfile }) {
           <main id="main-content" className="workspace-main">
             {page === "site" ? (
               <SiteSettingsPage />
-            ) : page === "vectors" ? (
-              <VectorSettingsPage />
+            ) : page === "vectors" || page === "ai" ? (
+              <ProviderSettingsPage key={page} ai={page === "ai"} />
+            ) : page === "ai-usage" ? (
+              <AiUsagePage />
             ) : page === "users" ? (
               <UsersPage profile={profile} />
             ) : page === "codes" ? (

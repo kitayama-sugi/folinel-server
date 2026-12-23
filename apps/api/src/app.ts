@@ -3,7 +3,9 @@ import { publicErrorResponse } from './plugins/error-response';
 import { createOpenApiPlugin, readDocsEnabled } from './plugins/openapi';
 import { accountRoutes } from './routes/account';
 import { adminRoutes } from './routes/admin';
+import { chatRoutes } from './routes/ai-chat';
 import { aiPointsRoutes } from './routes/ai-points';
+import { aiProviderRoutes } from './routes/ai-providers';
 import { passwordResetRoutes } from './routes/auth-password-reset';
 import { registrationRoutes } from './routes/auth-registration';
 import { extensionLoginRoutes } from './routes/extension-login';
@@ -30,9 +32,11 @@ export function createApp(authHandler?: AuthHandler, options: AppOptions = {}) {
     .use(extensionLoginRoutes)
     .use(accountRoutes)
     .use(aiPointsRoutes)
+    .use(chatRoutes)
     .use(adminRoutes)
     .use(siteSettingsRoutes())
     .use(vectorRoutes)
+    .use(aiProviderRoutes)
     .use(systemRoutes)
     .use(createOpenApiPlugin({ enabled: docsEnabled }));
 

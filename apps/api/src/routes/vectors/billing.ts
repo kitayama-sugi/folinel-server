@@ -2,8 +2,11 @@ import { and, eq, gte, lte, sql } from 'drizzle-orm';
 import type { SqliteTransaction } from '../../db/sqlite/client';
 import type { Database } from '../../db/sqlite/runtime';
 import { aiPeriod, vectorRequest } from '../../db/sqlite/schema';
-import { readAiPricing } from '../ai-points/policy';
-import { ensurePeriod, readEntitlement } from '../ai-points/service';
+import {
+  currentPricing,
+  ensurePeriod,
+  readEntitlement,
+} from '../ai-points/service';
 import { VectorError } from './model';
 
 type Receipt = typeof vectorRequest.$inferSelect;
@@ -39,7 +42,7 @@ export async function reserve(
       ),
     );
   if (prior) throw new VectorError('VECTOR_REQUEST_CONFLICT');
-  const period = await ensurePeriod(tx, userId, now, readAiPricing());
+  const period = await ensurePeriod(tx, userId, now, await currentPricing(tx));
   const units = inputCharacters * inputRate;
   const [changed] = await tx
     .update(aiPeriod)

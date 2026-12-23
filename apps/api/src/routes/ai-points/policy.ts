@@ -27,8 +27,15 @@ const pricingInput = z.object({
 export type AiPricing = ReturnType<typeof readAiPricing>;
 export function readAiPricing(
   env: Record<string, string | undefined> = process.env,
+  settings?: { inputRate: number | null; outputRate: number | null },
 ) {
-  const parsed = pricingInput.safeParse(env);
+  const parsed = pricingInput.safeParse({
+    AI_MONTHLY_POINTS: env.AI_MONTHLY_POINTS,
+    AI_INPUT_POINTS_PER_1000_CHARS:
+      settings?.inputRate?.toString() ?? env.AI_INPUT_POINTS_PER_1000_CHARS,
+    AI_OUTPUT_POINTS_PER_1000_CHARS:
+      settings?.outputRate?.toString() ?? env.AI_OUTPUT_POINTS_PER_1000_CHARS,
+  });
   if (!parsed.success) throw new AiRejected('not_configured');
   const inputRate = parsed.data.AI_INPUT_POINTS_PER_1000_CHARS;
   const outputRate = parsed.data.AI_OUTPUT_POINTS_PER_1000_CHARS;

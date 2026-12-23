@@ -61,6 +61,82 @@ export const siteSettings = sqliteTable(
   ],
 );
 
+export const aiSettings = sqliteTable(
+  'ai_settings',
+  {
+    id: integer('id').primaryKey(),
+    revision: integer('revision').notNull(),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull(),
+    model: text('model').notNull(),
+    inputRate: integer('input_rate'),
+    outputRate: integer('output_rate'),
+    maxInput: integer('max_input').notNull().default(50000),
+    maxOutput: integer('max_output').notNull().default(8000),
+    concurrency: integer('concurrency').notNull().default(2),
+  },
+  (t) => [
+    check('ai_settings_singleton', sql`${t.id} = 1`),
+    check(
+      'ai_settings_revision',
+      sql`typeof(${t.revision}) = 'integer' and ${t.revision} > 0`,
+    ),
+    check('ai_settings_model', sql`length(${t.model}) between 1 and 128`),
+    check('ai_settings_enabled', sql`${t.enabled} in (0,1)`),
+  ],
+);
+
+export const aiProvider = sqliteTable(
+  'ai_provider',
+  {
+    id: text('id').primaryKey().notNull(),
+    name: text('name').notNull(),
+    baseUrl: text('base_url').notNull().unique(),
+    model: text('model').notNull(),
+    encryptedApiKey: text('encrypted_api_key').notNull(),
+    priority: integer('priority').notNull().unique(),
+    timeoutMs: integer('timeout_ms').notNull(),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull(),
+    cooldownUntil: integer('cooldown_until', { mode: 'timestamp_ms' }),
+    paused: integer('paused', { mode: 'boolean' }).notNull().default(false),
+  },
+  (t) => [
+    check('ai_provider_id', validUuid(t.id)),
+    check('ai_provider_url', sql`${t.baseUrl} glob 'https://*'`),
+    check('ai_provider_priority', sql`${t.priority} between 1 and 1000`),
+    check('ai_provider_timeout', sql`${t.timeoutMs} between 1000 and 30000`),
+    check('ai_provider_enabled', sql`${t.enabled} in (0,1)`),
+  ],
+);
+
+// 站点删除后仍可核账。按上海自然月聚合，不保存请求内容或账号关联。
+export const aiProviderUsage = sqliteTable(
+  'ai_provider_usage',
+  {
+    month: text('month').notNull(),
+    providerId: text('provider_id').notNull(),
+    name: text('name').notNull(),
+    calls: integer('calls').notNull(),
+    tests: integer('tests').notNull(),
+    failed: integer('failed').notNull(),
+    cancelled: integer('cancelled').notNull(),
+    inputCharacters: integer('input_characters').notNull(),
+    outputCharacters: integer('output_characters').notNull(),
+    firstTextCount: integer('first_text_count').notNull(),
+    firstTextMs: integer('first_text_ms').notNull(),
+    latencyMs: integer('latency_ms').notNull(),
+    costFen: integer('cost_fen'),
+    revision: integer('revision').notNull().default(0),
+  },
+  (t) => [
+    primaryKey({ columns: [t.month, t.providerId] }),
+    check('ai_usage_provider', validUuid(t.providerId)),
+    check(
+      'ai_usage_cost',
+      sql`${t.costFen} is null or (typeof(${t.costFen})='integer' and ${t.costFen} between 0 and 99999999999)`,
+    ),
+  ],
+);
+
 export const vectorProvider = sqliteTable(
   'vector_provider',
   {
@@ -575,6 +651,13 @@ export const aiRequest = sqliteTable(
       foreignColumns: [aiPeriod.userId, aiPeriod.id],
     }),
     index('ai_request_user_created').on(t.userId, t.createdAt, t.id),
+    index('ai_request_created').on(t.createdAt),
+    index('ai_request_active')
+      .on(t.createdAt, t.userId)
+      .where(sql`${t.state} = 'reserved'`),
+    index('ai_request_active_user')
+      .on(t.userId)
+      .where(sql`${t.state} = 'reserved'`),
     check('ai_request_digest', validHash(t.digest)),
     check(
       'ai_request_characters',
