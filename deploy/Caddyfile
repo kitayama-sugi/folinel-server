@@ -26,12 +26,42 @@
 }
 
 api.whispera.ink {
+	log {
+		output file /var/log/caddy/folinel-access.log {
+			roll_size 50MiB
+			roll_keep 5
+			roll_keep_for 168h
+		}
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				resp_headers delete
+				request>uri regexp \?.* ""
+			}
+		}
+	}
 	handle {
 		import folinel_api
 	}
 }
 
 admin.whispera.ink {
+	log {
+		output file /var/log/caddy/folinel-access.log {
+			roll_size 50MiB
+			roll_keep 5
+			roll_keep_for 168h
+		}
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				resp_headers delete
+				request>uri regexp \?.* ""
+			}
+		}
+	}
 	@backend path /api /api/*
 	handle @backend {
 		import folinel_api
@@ -43,6 +73,21 @@ admin.whispera.ink {
 }
 
 whispera.ink {
+	log {
+		output file /var/log/caddy/folinel-access.log {
+			roll_size 50MiB
+			roll_keep 5
+			roll_keep_for 168h
+		}
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				resp_headers delete
+				request>uri regexp \?.* ""
+			}
+		}
+	}
 	# 账号服务与内容同步；其余路径由官网独立发布。
 	@legacyApi path /api /api/* /health
 	handle @legacyApi {

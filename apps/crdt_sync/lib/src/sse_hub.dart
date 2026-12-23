@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-const _maxGlobalSse = 512;
+const defaultMaxGlobalSse = 512;
+const maxConfigurableGlobalSse = 65535;
 const _maxAccountSse = 16;
 const _keepaliveInterval = Duration(seconds: 25);
 const _writeTimeout = Duration(seconds: 5);
@@ -10,10 +11,29 @@ const _updateFrame = 'event: update\ndata: 1\n\n';
 
 /// SSE 名额只统计存活连接，不统计历史建连次数。
 class SseHub {
+  SseHub({int maxGlobalSse = defaultMaxGlobalSse})
+    : maxGlobal = _checkedMaxGlobalSse(maxGlobalSse);
+
+  final int maxGlobal;
   final _clients = <String, Set<SseConnection>>{};
   int _total = 0;
+  int _rejected = 0;
   int get active => _total;
+  int get rejected => _rejected;
   bool _closed = false;
+
+  static int _checkedMaxGlobalSse(int value) {
+    if (value < 1 || value > maxConfigurableGlobalSse) {
+      throw RangeError.range(
+        value,
+        1,
+        maxConfigurableGlobalSse,
+        'maxGlobalSse',
+        '全局 SSE 上限必须在 1 到 $maxConfigurableGlobalSse 之间',
+      );
+    }
+    return value;
+  }
 
   SseConnection? acquire(
     String libraryId,
@@ -21,8 +41,9 @@ class SseHub {
     String? clientId,
   }) {
     if (_closed) return null;
-    if (_total >= _maxGlobalSse ||
+    if (_total >= maxGlobal ||
         (_clients[libraryId]?.length ?? 0) >= _maxAccountSse) {
+      _rejected++;
       return null;
     }
     late final SseConnection client;

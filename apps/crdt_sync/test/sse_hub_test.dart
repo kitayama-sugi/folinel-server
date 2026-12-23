@@ -145,4 +145,47 @@ void main() {
       await hub.close();
     }
   });
+
+  test('全局 SSE 上限可配置，超限拒绝计数且非法配置抛错', () async {
+    expect(() => SseHub(maxGlobalSse: 0), throwsRangeError);
+    expect(() => SseHub(maxGlobalSse: -5), throwsRangeError);
+    expect(
+      () => SseHub(maxGlobalSse: maxConfigurableGlobalSse + 1),
+      throwsRangeError,
+    );
+
+    final hub = SseHub(maxGlobalSse: 3);
+    final connections = <SseConnection>[];
+    try {
+      expect(hub.maxGlobal, 3);
+      expect(hub.rejected, 0);
+      for (var i = 0; i < 3; i++) {
+        final connection = hub.acquire('library-$i', _Response());
+        expect(connection, isNotNull);
+        connections.add(connection!);
+      }
+      expect(hub.acquire('library-overflow', _Response()), isNull);
+      expect(hub.rejected, 1);
+      await connections.removeLast().close();
+      final replacement = hub.acquire('library-replacement', _Response());
+      expect(replacement, isNotNull);
+      connections.add(replacement!);
+      expect(hub.active, 3);
+    } finally {
+      await hub.close();
+    }
+  });
+
+  test('单账号 16 条限制被触发时同样累加拒绝计数', () async {
+    final hub = SseHub(maxGlobalSse: 32);
+    try {
+      for (var i = 0; i < 16; i++) {
+        expect(hub.acquire('same-account', _Response()), isNotNull);
+      }
+      expect(hub.acquire('same-account', _Response()), isNull);
+      expect(hub.rejected, 1);
+    } finally {
+      await hub.close();
+    }
+  });
 }

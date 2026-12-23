@@ -5,6 +5,32 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'article_bodies.dart';
 
+const defaultSqliteBusyTimeoutMs = 5000;
+const defaultSqliteSynchronous = SqliteSynchronous.normal;
+
+/// SQLite WAL 模式下的同步级别；NORMAL 兼顾磁盘吞吐与崩溃恢复，FULL 每次提交落盘。
+enum SqliteSynchronous {
+  normal('NORMAL'),
+  full('FULL');
+
+  const SqliteSynchronous(this.pragmaValue);
+
+  final String pragmaValue;
+
+  static SqliteSynchronous parse(String? raw) {
+    if (raw == null || raw.isEmpty) return defaultSqliteSynchronous;
+    return switch (raw.trim().toUpperCase()) {
+      'NORMAL' => SqliteSynchronous.normal,
+      'FULL' => SqliteSynchronous.full,
+      _ => throw ArgumentError.value(
+        raw,
+        'CRDT_SQLITE_SYNCHRONOUS',
+        'SQLite synchronous 仅支持 NORMAL 或 FULL',
+      ),
+    };
+  }
+}
+
 // 建库只能由显式初始化命令执行；适配器负责创建自己的表及版本号。
 void initializeContentDatabase(String path) {
   File(path).createSync(exclusive: true);
@@ -17,7 +43,15 @@ void initializeContentDatabase(String path) {
   }
 }
 
-CRDTSqlite openContentDatabase(String path, {bool checkOnly = false}) {
+CRDTSqlite openContentDatabase(
+  String path, {
+  bool checkOnly = false,
+  SqliteSynchronous synchronous = defaultSqliteSynchronous,
+  int busyTimeoutMs = defaultSqliteBusyTimeoutMs,
+}) {
+  if (busyTimeoutMs < 0) {
+    throw RangeError.value(busyTimeoutMs, 'busyTimeoutMs', 'SQLite 锁等待时间不能为负数');
+  }
   if (FileSystemEntity.typeSync(path, followLinks: false) !=
       FileSystemEntityType.file) {
     throw StateError('内容库必须为已存在的普通文件');
@@ -27,6 +61,7 @@ CRDTSqlite openContentDatabase(String path, {bool checkOnly = false}) {
     mode: checkOnly ? OpenMode.readOnly : OpenMode.readWrite,
   );
   try {
+    db.execute('PRAGMA busy_timeout = $busyTimeoutMs');
     // 在交给适配器前与当前版本的空库比对，避免自动建表或升级旧库。
     final reference = CRDTSqlite.memory();
     try {
@@ -54,13 +89,33 @@ CRDTSqlite openContentDatabase(String path, {bool checkOnly = false}) {
     } finally {
       reference.close();
     }
-    if (checkOnly &&
-        db.select('PRAGMA quick_check(1)').single.values.single != 'ok') {
-      throw StateError('内容库检查失败');
+    if (checkOnly) {
+      if (db.select('PRAGMA quick_check(1)').single.values.single != 'ok') {
+        throw StateError('内容库检查失败');
+      }
+      return CRDTSqlite.fromDatabase(db);
     }
+    // 仅在版本与结构校验通过后启用 WAL，避免破坏异常库字节。
+    final journalMode =
+        (db.select('PRAGMA journal_mode = WAL').single.values.single as String)
+            .toLowerCase();
+    if (journalMode != 'wal') {
+      throw StateError('无法启用 SQLite WAL 模式：$journalMode');
+    }
+    db.execute('PRAGMA synchronous = ${synchronous.pragmaValue}');
     return CRDTSqlite.fromDatabase(db);
   } catch (_) {
     db.close();
     rethrow;
   }
+}
+
+/// 停服收口 WAL 日志并截断 -wal 文件；若有外部只读占用不阻断正常关闭。
+void checkpointContentDatabase(CRDTSqlite backend) {
+  try {
+    if (!backend.database.autocommit) {
+      backend.database.execute('ROLLBACK');
+    }
+    backend.database.select('PRAGMA wal_checkpoint(TRUNCATE)');
+  } catch (_) {}
 }

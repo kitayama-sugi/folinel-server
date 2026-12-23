@@ -1,0 +1,16 @@
+[Unit]
+Description=Folinel health, latency, memory and capacity check
+After=network.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/folinel/monitor.env
+ExecStart=/usr/bin/python3 /opt/folinel/check-health.py
+User=root
+Group=root
+SuccessExitStatus=0 1 2
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/folinel-monitor

@@ -11,6 +11,9 @@ WorkingDirectory=/opt/folinel/current/apps/crdt_sync
 ExecStart=/opt/folinel/current/apps/crdt_sync/bundle/bin/crdt_sync
 Environment=CRDT_DATABASE_PATH=/var/lib/folinel-crdt/library.sqlite
 Environment=CRDT_AUTH_URL=http://127.0.0.1:8787/api/v1/account/library/crdt-access
+Environment=CRDT_MAX_GLOBAL_SSE=3500
+Environment=CRDT_SQLITE_SYNCHRONOUS=NORMAL
+LimitNOFILE=65536
 Restart=on-failure
 RestartSec=3s
 TimeoutStopSec=30s

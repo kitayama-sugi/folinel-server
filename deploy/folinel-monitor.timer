@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Folinel health and capacity check every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+RandomizedDelaySec=15s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

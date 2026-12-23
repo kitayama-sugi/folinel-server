@@ -64,6 +64,8 @@ class CrdtServer {
   Map<String, int> get metrics => {
     'rssBytes': ProcessInfo.currentRss,
     'sseActive': _sse.active,
+    'sseMaxGlobal': _sse.maxGlobal,
+    'sseRejected': _sse.rejected,
     'idleDocuments': _store._entries.length,
     'idleBytesEstimated': _store._bytes,
     'cacheMisses': _store._misses,
@@ -76,7 +78,21 @@ class CrdtServer {
     'snapshotJsonBytes': _snapshotBytes,
     'deltaPages': _deltaPages,
     'deltaJsonBytes': _deltaBytes,
+    'dbWriteCount': _store.writeLatency.totalCount,
+    'dbWriteElapsedUs': _store.writeLatency.totalUs,
+    'dbWriteSlowCount': _store.writeLatency.slowCount,
+    'dbWriteWindowCount': _store.writeLatency.windowCount,
+    'dbWriteWindowSlowCount': _store.writeLatency.windowSlowCount,
+    'dbWriteWindowP95Us': _store.writeLatency.windowP95Us,
+    'dbWriteWindowMaxUs': _store.writeLatency.windowMaxUs,
   };
+
+  /// 读取当前周期监控快照并重置窗口写延迟统计，供分钟级 crdt_metrics 日志调用。
+  Map<String, int> takeMetricsSnapshot() {
+    final snapshot = metrics;
+    _store.writeLatency.resetWindow();
+    return snapshot;
+  }
 
   int get port => _http.port;
 
@@ -88,13 +104,23 @@ class CrdtServer {
     Duration authCacheTtl = _defaultAuthCacheTtl,
     int maxCachedDocuments = 64,
     int maxCachedBytes = 96 * 1024 * 1024,
+    int maxGlobalSse = defaultMaxGlobalSse,
+    SqliteSynchronous sqliteSynchronous = defaultSqliteSynchronous,
+    int sqliteBusyTimeoutMs = defaultSqliteBusyTimeoutMs,
   }) async {
     if (maxCachedDocuments < 0 || maxCachedBytes < 0) {
       throw ArgumentError('缓存上限不能为负数');
     }
-    final backend = openContentDatabase(path);
+    final sse = SseHub(maxGlobalSse: maxGlobalSse);
+    final maxAuthCacheEntries = maxGlobalSse * 2 > _maxAuthCacheEntries
+        ? maxGlobalSse * 2
+        : _maxAuthCacheEntries;
+    final backend = openContentDatabase(
+      path,
+      synchronous: sqliteSynchronous,
+      busyTimeoutMs: sqliteBusyTimeoutMs,
+    );
     final store = _DocumentStore(backend, maxCachedDocuments, maxCachedBytes);
-    final sse = SseHub();
     final client = authorize == null ? http.Client() : null;
     final authCache = <String, ({String libraryId, DateTime expiresAt})>{};
 
@@ -129,7 +155,7 @@ class CrdtServer {
         libraryId = id;
       }
       if (libraryId != null && authCacheTtl > Duration.zero) {
-        if (authCache.length >= _maxAuthCacheEntries) {
+        if (authCache.length >= maxAuthCacheEntries) {
           authCache.remove(authCache.keys.first);
         }
         authCache[bearer] = (
@@ -227,7 +253,12 @@ class CrdtServer {
         if (path.endsWith('/put')) {
           final markdown = data['markdown'];
           if (markdown is! String) throw const FormatException('缺少正文');
-          _store.bodies.put(libraryId, key, markdown);
+          final writeWatch = Stopwatch()..start();
+          try {
+            _store.bodies.put(libraryId, key, markdown);
+          } finally {
+            _store.writeLatency.record(writeWatch.elapsedMicroseconds);
+          }
           await _writeJson(request.response, HttpStatus.ok, {'key': key});
         } else {
           final markdown = _store.bodies.read(libraryId, key);
@@ -471,6 +502,7 @@ class CrdtServer {
     _uploadBytes = 0;
     await _sse.close();
     await _store.close();
+    checkpointContentDatabase(_backend);
     _backend.close();
     _client?.close();
   }
@@ -484,6 +516,7 @@ class _PayloadTooLarge implements Exception {
 class _DocumentStore {
   _DocumentStore(this._backend, this._maxDocuments, this._maxBytes);
   late final bodies = ArticleBodies(_backend.database);
+  final writeLatency = _WriteLatencyTracker();
 
   final CRDTSqlite _backend;
   final int _maxDocuments;
@@ -656,9 +689,10 @@ class _DocumentStore {
     required bool replaceSnapshot,
   }) {
     final storage = _backend.storageForDocument(doc.documentId);
+    final watch = Stopwatch()..start();
     try {
       final keys = referencedBodies(libraryHandler(doc).value);
-      return storage.transaction<void>(() {
+      final result = storage.transaction<void>(() {
         bodies.publish(doc.documentId, keys);
         if (!replaceSnapshot) return storage.changes.saveChanges(pending);
         final snapshot = doc.snapshot!;
@@ -669,10 +703,18 @@ class _DocumentStore {
             .chain((_) => storage.changes.clear())
             .chain((_) => storage.changes.saveChanges(remaining));
       });
+      if (result is Future<void>) {
+        return result.whenComplete(
+          () => writeLatency.record(watch.elapsedMicroseconds),
+        );
+      }
+      writeLatency.record(watch.elapsedMicroseconds);
+      return result;
     } catch (_) {
       // SQLite 在最外层 RELEASE 遇到读锁时仍可能保留事务。适配器同步执行，
       // 在交回事件循环、其他文档复用连接之前撤销这次提交。
       if (!_backend.database.autocommit) _backend.database.execute('ROLLBACK');
+      writeLatency.record(watch.elapsedMicroseconds);
       rethrow;
     }
   }
@@ -793,5 +835,52 @@ class _DocumentEntry {
     _idleTimer = null;
     unload();
     pages.clear();
+  }
+}
+
+/// 追踪 SQLite 写入耗时累计值与单分钟窗口分布（样本上限 2048，防止内存增长）。
+class _WriteLatencyTracker {
+  static const _slowThresholdUs = 100 * 1000;
+  static const _maxWindowSamples = 2048;
+
+  int totalCount = 0;
+  int totalUs = 0;
+  int slowCount = 0;
+  int windowCount = 0;
+  int windowSlowCount = 0;
+  int windowMaxUs = 0;
+  final _samples = <int>[];
+  int _cursor = 0;
+
+  void record(int elapsedUs) {
+    final value = elapsedUs < 0 ? 0 : elapsedUs;
+    totalCount++;
+    totalUs += value;
+    windowCount++;
+    if (value >= _slowThresholdUs) {
+      slowCount++;
+      windowSlowCount++;
+    }
+    if (value > windowMaxUs) windowMaxUs = value;
+    if (_samples.length < _maxWindowSamples) {
+      _samples.add(value);
+    } else {
+      _samples[_cursor] = value;
+      _cursor = (_cursor + 1) % _maxWindowSamples;
+    }
+  }
+
+  int get windowP95Us {
+    if (_samples.isEmpty) return 0;
+    final sorted = List<int>.of(_samples)..sort();
+    return sorted[((sorted.length - 1) * 95) ~/ 100];
+  }
+
+  void resetWindow() {
+    windowCount = 0;
+    windowSlowCount = 0;
+    windowMaxUs = 0;
+    _samples.clear();
+    _cursor = 0;
   }
 }
