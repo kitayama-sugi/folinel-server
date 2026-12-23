@@ -85,6 +85,11 @@ class CrdtServer {
     'dbWriteWindowSlowCount': _store.writeLatency.windowSlowCount,
     'dbWriteWindowP95Us': _store.writeLatency.windowP95Us,
     'dbWriteWindowMaxUs': _store.writeLatency.windowMaxUs,
+    'bodyPutCount': _store.bodies.putCount,
+    'bodyPutDedupHits': _store.bodies.putDedupHits,
+    'bodyPutRawBytes': _store.bodies.putRawBytes,
+    'bodyPutStoredBytes': _store.bodies.putStoredBytes,
+    'bodyReadCount': _store.bodies.readCount,
   };
 
   /// 读取当前周期监控快照并重置窗口写延迟统计，供分钟级 crdt_metrics 日志调用。

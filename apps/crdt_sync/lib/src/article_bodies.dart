@@ -1,14 +1,84 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:folinel_crdt/folinel_crdt.dart';
 import 'package:sqlite3/sqlite3.dart';
+
+import 'body_codec.dart';
 
 class MissingBody implements Exception {
   const MissingBody(this.key);
   final String key;
 }
 
+/// `article_objects` 表的只读存储统计。
+class ArticleBodyStorageStats {
+  const ArticleBodyStorageStats({
+    required this.totalRows,
+    required this.compressedRows,
+    required this.plaintextRows,
+    required this.storedBytes,
+    required this.compressedStoredBytes,
+    required this.plaintextStoredBytes,
+  });
+
+  final int totalRows;
+  final int compressedRows;
+  final int plaintextRows;
+  final int storedBytes;
+  final int compressedStoredBytes;
+  final int plaintextStoredBytes;
+
+  Map<String, int> toJson() => {
+    'totalRows': totalRows,
+    'compressedRows': compressedRows,
+    'plaintextRows': plaintextRows,
+    'storedBytes': storedBytes,
+    'compressedStoredBytes': compressedStoredBytes,
+    'plaintextStoredBytes': plaintextStoredBytes,
+  };
+}
+
+/// 离线批量压缩 / 还原正文的结果摘要。
+class BodyBatchConvertResult {
+  const BodyBatchConvertResult({
+    required this.scanned,
+    required this.converted,
+    required this.skipped,
+    required this.bytesBefore,
+    required this.bytesAfter,
+  });
+
+  final int scanned;
+  final int converted;
+  final int skipped;
+  final int bytesBefore;
+  final int bytesAfter;
+
+  Map<String, int> toJson() => {
+    'scanned': scanned,
+    'converted': converted,
+    'skipped': skipped,
+    'bytesBefore': bytesBefore,
+    'bytesAfter': bytesAfter,
+  };
+}
+
 class ArticleBodies {
   ArticleBodies(this.db);
   final Database db;
+
+  int _putCount = 0;
+  int _putDedupHits = 0;
+  int _putRawBytes = 0;
+  int _putStoredBytes = 0;
+  int _readCount = 0;
+
+  int get putCount => _putCount;
+  int get putDedupHits => _putDedupHits;
+  int get putRawBytes => _putRawBytes;
+  int get putStoredBytes => _putStoredBytes;
+  int get readCount => _readCount;
 
   static void initialize(Database db) => db.execute('''
     CREATE TABLE article_objects (
@@ -30,12 +100,35 @@ class ArticleBodies {
       throw const FormatException('正文摘要不匹配');
     }
     final scope = shared ? '' : library;
+    // 命中已有对象时跳过压缩以节省单核 CPU；新对象在写事务外完成编码。
+    final existedBefore = db
+        .select('SELECT 1 FROM article_objects WHERE scope=? AND body_key=?', [
+          scope,
+          key,
+        ])
+        .isNotEmpty;
+    var encoded = existedBefore ? null : encodeArticleBody(markdown);
+    var inserted = false;
     db.execute('BEGIN IMMEDIATE');
     try {
-      db.execute(
-        'INSERT INTO article_objects VALUES (?,?,?) ON CONFLICT DO NOTHING',
-        [scope, key, markdown],
-      );
+      if (encoded == null) {
+        final stillExists = db
+            .select(
+              'SELECT 1 FROM article_objects WHERE scope=? AND body_key=?',
+              [scope, key],
+            )
+            .isNotEmpty;
+        if (!stillExists) {
+          encoded = encodeArticleBody(markdown);
+        }
+      }
+      if (encoded != null) {
+        db.execute(
+          'INSERT INTO article_objects VALUES (?,?,?) ON CONFLICT DO NOTHING',
+          [scope, key, encoded.value],
+        );
+        inserted = db.updatedRows == 1;
+      }
       // 上传只获得待发布的授权，不能查看其他人的对象或探测它是否存在。
       db.execute(
         '''INSERT INTO article_grants VALUES (?,?,?,unixepoch())
@@ -48,20 +141,29 @@ class ArticleBodies {
       if (!db.autocommit) db.execute('ROLLBACK');
       rethrow;
     }
+    _putCount++;
+    if (inserted && encoded != null) {
+      _putRawBytes += encoded.rawBytes;
+      _putStoredBytes += encoded.storedBytes;
+    } else {
+      _putDedupHits++;
+    }
   }
 
-  String? read(String library, String key) =>
-      db
-              .select(
-                '''
+  String? read(String library, String key) {
+    final raw = db
+        .select(
+          '''
     SELECT markdown FROM article_grants JOIN article_objects USING(scope,body_key)
     WHERE library_id=? AND body_key=? AND released_at IS NULL
   ''',
-                [library, key],
-              )
-              .singleOrNull?['markdown']
-          as String?;
-
+          [library, key],
+        )
+        .singleOrNull?['markdown'];
+    final markdown = decodeArticleBody(raw);
+    if (markdown != null) _readCount++;
+    return markdown;
+  }
   // 与该账号的快照/日志共用一个 SQLite 事务。未提交的上传不影响已发布引用。
   void publish(String library, Set<String> keys) {
     final active = {
@@ -107,5 +209,180 @@ class ArticleBodies {
       if (!db.autocommit) db.execute('ROLLBACK');
       rethrow;
     }
+  }
+
+  /// 只读汇总 `article_objects` 的压缩覆盖率与字节占用。
+  ArticleBodyStorageStats storageStats() {
+    final row = db.select('''
+      SELECT
+        COUNT(*) AS total_rows,
+        COALESCE(SUM(CASE WHEN typeof(markdown) = 'blob' THEN 1 ELSE 0 END), 0) AS compressed_rows,
+        COALESCE(SUM(CASE WHEN typeof(markdown) = 'text' THEN 1 ELSE 0 END), 0) AS plaintext_rows,
+        COALESCE(SUM(length(CAST(markdown AS BLOB))), 0) AS stored_bytes,
+        COALESCE(SUM(CASE WHEN typeof(markdown) = 'blob' THEN length(CAST(markdown AS BLOB)) ELSE 0 END), 0) AS compressed_stored_bytes,
+        COALESCE(SUM(CASE WHEN typeof(markdown) = 'text' THEN length(CAST(markdown AS BLOB)) ELSE 0 END), 0) AS plaintext_stored_bytes
+      FROM article_objects
+    ''').single;
+    return ArticleBodyStorageStats(
+      totalRows: row['total_rows'] as int,
+      compressedRows: row['compressed_rows'] as int,
+      plaintextRows: row['plaintext_rows'] as int,
+      storedBytes: row['stored_bytes'] as int,
+      compressedStoredBytes: row['compressed_stored_bytes'] as int,
+      plaintextStoredBytes: row['plaintext_stored_bytes'] as int,
+    );
+  }
+
+  /// 离线分批将存量明文 TEXT 正文无损转换为压缩 BLOB（仅转换有收益的行）。
+  BodyBatchConvertResult compressExisting({int batchSize = 200}) {
+    if (batchSize < 1) {
+      throw RangeError.value(batchSize, 'batchSize', '批大小必须大于 0');
+    }
+    var scanned = 0;
+    var converted = 0;
+    var skipped = 0;
+    var bytesBefore = 0;
+    var bytesAfter = 0;
+    String? lastScope;
+    String? lastKey;
+    while (true) {
+      final rows = lastScope == null
+          ? db.select(
+              '''
+        SELECT scope, body_key, markdown FROM article_objects
+        WHERE typeof(markdown) = 'text'
+        ORDER BY scope, body_key LIMIT ?
+      ''',
+              [batchSize],
+            )
+          : db.select(
+              '''
+        SELECT scope, body_key, markdown FROM article_objects
+        WHERE typeof(markdown) = 'text'
+          AND (scope > ? OR (scope = ? AND body_key > ?))
+        ORDER BY scope, body_key LIMIT ?
+      ''',
+              [lastScope, lastScope, lastKey, batchSize],
+            );
+      if (rows.isEmpty) break;
+      final updates = <(String, String, Uint8List)>[];
+      for (final row in rows) {
+        final scope = row['scope'] as String;
+        final key = row['body_key'] as String;
+        final markdown = row['markdown'] as String;
+        lastScope = scope;
+        lastKey = key;
+        scanned++;
+        final encoded = encodeArticleBody(markdown);
+        bytesBefore += encoded.rawBytes;
+        bytesAfter += encoded.storedBytes;
+        if (encoded.compressed) {
+          updates.add((scope, key, encoded.value as Uint8List));
+        } else {
+          skipped++;
+        }
+      }
+      if (updates.isNotEmpty) {
+        db.execute('BEGIN IMMEDIATE');
+        try {
+          final stmt = db.prepare(
+            "UPDATE article_objects SET markdown=? WHERE scope=? AND body_key=? AND typeof(markdown)='text'",
+          );
+          try {
+            for (final (scope, key, blob) in updates) {
+              stmt.execute([blob, scope, key]);
+              converted += db.updatedRows;
+            }
+          } finally {
+            stmt.close();
+          }
+          db.execute('COMMIT');
+        } catch (_) {
+          if (!db.autocommit) db.execute('ROLLBACK');
+          rethrow;
+        }
+      }
+      if (rows.length < batchSize) break;
+    }
+    return BodyBatchConvertResult(
+      scanned: scanned,
+      converted: converted,
+      skipped: skipped,
+      bytesBefore: bytesBefore,
+      bytesAfter: bytesAfter,
+    );
+  }
+
+  /// 离线分批将压缩 BLOB 正文还原为明文 TEXT（用于回滚到不支持压缩的旧版本前）。
+  BodyBatchConvertResult decompressExisting({int batchSize = 200}) {
+    if (batchSize < 1) {
+      throw RangeError.value(batchSize, 'batchSize', '批大小必须大于 0');
+    }
+    var scanned = 0;
+    var converted = 0;
+    var bytesBefore = 0;
+    var bytesAfter = 0;
+    String? lastScope;
+    String? lastKey;
+    while (true) {
+      final rows = lastScope == null
+          ? db.select(
+              '''
+        SELECT scope, body_key, markdown FROM article_objects
+        WHERE typeof(markdown) = 'blob'
+        ORDER BY scope, body_key LIMIT ?
+      ''',
+              [batchSize],
+            )
+          : db.select(
+              '''
+        SELECT scope, body_key, markdown FROM article_objects
+        WHERE typeof(markdown) = 'blob'
+          AND (scope > ? OR (scope = ? AND body_key > ?))
+        ORDER BY scope, body_key LIMIT ?
+      ''',
+              [lastScope, lastScope, lastKey, batchSize],
+            );
+      if (rows.isEmpty) break;
+      final updates = <(String, String, String)>[];
+      for (final row in rows) {
+        final scope = row['scope'] as String;
+        final key = row['body_key'] as String;
+        final raw = row['markdown'] as Uint8List;
+        lastScope = scope;
+        lastKey = key;
+        scanned++;
+        final markdown = decodeArticleBody(raw)!;
+        bytesBefore += raw.length;
+        bytesAfter += utf8.encode(markdown).length;
+        updates.add((scope, key, markdown));
+      }
+      db.execute('BEGIN IMMEDIATE');
+      try {
+        final stmt = db.prepare(
+          "UPDATE article_objects SET markdown=? WHERE scope=? AND body_key=? AND typeof(markdown)='blob'",
+        );
+        try {
+          for (final (scope, key, markdown) in updates) {
+            stmt.execute([markdown, scope, key]);
+            converted += db.updatedRows;
+          }
+        } finally {
+          stmt.close();
+        }
+        db.execute('COMMIT');
+      } catch (_) {
+        if (!db.autocommit) db.execute('ROLLBACK');
+        rethrow;
+      }
+      if (rows.length < batchSize) break;
+    }
+    return BodyBatchConvertResult(
+      scanned: scanned,
+      converted: converted,
+      skipped: 0,
+      bytesBefore: bytesBefore,
+      bytesAfter: bytesAfter,
+    );
   }
 }

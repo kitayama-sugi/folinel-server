@@ -119,3 +119,91 @@ void checkpointContentDatabase(CRDTSqlite backend) {
     backend.database.select('PRAGMA wal_checkpoint(TRUNCATE)');
   } catch (_) {}
 }
+
+int _fileLengthOrZero(String path) {
+  final file = File(path);
+  return file.existsSync() ? file.lengthSync() : 0;
+}
+
+/// 只读采集内容库文件体积、SQLite 页统计与 `article_objects` 压缩占比。
+Map<String, Object> inspectContentDatabaseStorage(String path) {
+  final backend = openContentDatabase(path, checkOnly: true);
+  try {
+    final db = backend.database;
+    final pageSize = db.select('PRAGMA page_size').single.values.single as int;
+    final pageCount = db.select('PRAGMA page_count').single.values.single as int;
+    final freelistCount =
+        db.select('PRAGMA freelist_count').single.values.single as int;
+    final bodies = ArticleBodies(db).storageStats();
+    return {
+      'dbBytes': _fileLengthOrZero(path),
+      'walBytes': _fileLengthOrZero('$path-wal'),
+      'shmBytes': _fileLengthOrZero('$path-shm'),
+      'pageSize': pageSize,
+      'pageCount': pageCount,
+      'freelistCount': freelistCount,
+      'freelistBytes': freelistCount * pageSize,
+      'articleObjects': bodies.toJson(),
+    };
+  } finally {
+    backend.close();
+  }
+}
+
+/// 离线将内容库中存量明文正文无损压缩为 BLOB（须在停服后执行）。
+Map<String, Object> compressContentBodies(
+  String path, {
+  bool vacuum = false,
+  int batchSize = 200,
+}) {
+  final dbBytesBefore = _fileLengthOrZero(path);
+  final backend = openContentDatabase(path);
+  late final BodyBatchConvertResult result;
+  try {
+    result = ArticleBodies(
+      backend.database,
+    ).compressExisting(batchSize: batchSize);
+    if (vacuum) {
+      backend.database.execute('VACUUM');
+    }
+    checkpointContentDatabase(backend);
+  } finally {
+    backend.close();
+  }
+  return {
+    ...result.toJson(),
+    'vacuumed': vacuum,
+    'dbBytesBefore': dbBytesBefore,
+    'dbBytesAfter': _fileLengthOrZero(path),
+    'walBytesAfter': _fileLengthOrZero('$path-wal'),
+  };
+}
+
+/// 离线将内容库中压缩正文还原为明文 TEXT（回滚旧版前停服执行）。
+Map<String, Object> decompressContentBodies(
+  String path, {
+  bool vacuum = false,
+  int batchSize = 200,
+}) {
+  final dbBytesBefore = _fileLengthOrZero(path);
+  final backend = openContentDatabase(path);
+  late final BodyBatchConvertResult result;
+  try {
+    result = ArticleBodies(
+      backend.database,
+    ).decompressExisting(batchSize: batchSize);
+    if (vacuum) {
+      backend.database.execute('VACUUM');
+    }
+    checkpointContentDatabase(backend);
+  } finally {
+    backend.close();
+  }
+  return {
+    ...result.toJson(),
+    'vacuumed': vacuum,
+    'dbBytesBefore': dbBytesBefore,
+    'dbBytesAfter': _fileLengthOrZero(path),
+    'walBytesAfter': _fileLengthOrZero('$path-wal'),
+  };
+}

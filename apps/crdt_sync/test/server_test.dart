@@ -1666,4 +1666,64 @@ void main() {
     expect(server.metrics['dbWriteWindowMaxUs'], 0);
     expect(server.metrics['dbWriteWindowP95Us'], 0);
   });
+
+  test('HTTP 正文接口透明压缩落盘、兼容读取并统计压缩与去重指标', () async {
+    final longMarkdown = List.generate(
+      40,
+      (i) => '## 章节 $i\n\n这是一篇通过 HTTP body/put 上传并自动无损压缩存储的测试文章内容。\n',
+    ).join();
+    final key = articleBodyKey(longMarkdown, shared: false);
+    final headers = {
+      HttpHeaders.authorizationHeader: bearer,
+      HttpHeaders.contentTypeHeader: 'application/json',
+      syncProtocolHeader: syncProtocolVersion,
+    };
+
+    final put1 = await http.post(
+      baseUri.resolve('/api/v1/account/library/crdt/body/put'),
+      headers: headers,
+      body: jsonEncode({'key': key, 'markdown': longMarkdown}),
+    );
+    expect(put1.statusCode, HttpStatus.ok);
+
+    // 重复上传同一正文命中去重
+    final put2 = await http.post(
+      baseUri.resolve('/api/v1/account/library/crdt/body/put'),
+      headers: headers,
+      body: jsonEncode({'key': key, 'markdown': longMarkdown}),
+    );
+    expect(put2.statusCode, HttpStatus.ok);
+
+    // 发布引用后再通过 HTTP 读取
+    final doc = CRDTDocument(documentId: libraryId);
+    addTearDown(doc.dispose);
+    libraryHandler(doc).dispatch(
+      rowEvent('content_bodies', ['a-compress'], {'body_key': key}, 1, create: true),
+    );
+    final pushRes = await http.post(
+      baseUri.resolve('/api/v1/account/library/crdt/push'),
+      headers: headers,
+      body: jsonEncode(encodePushRequest(changes: doc.exportChanges())),
+    );
+    expect(pushRes.statusCode, HttpStatus.ok);
+
+    final getRes = await http.post(
+      baseUri.resolve('/api/v1/account/library/crdt/body/get'),
+      headers: headers,
+      body: jsonEncode({'key': key}),
+    );
+    expect(getRes.statusCode, HttpStatus.ok);
+    final body = jsonDecode(getRes.body) as Map<String, Object?>;
+    expect(body['key'], key);
+    expect(body['markdown'], longMarkdown);
+
+    expect(server.metrics['bodyPutCount'], 2);
+    expect(server.metrics['bodyPutDedupHits'], 1);
+    expect(server.metrics['bodyPutRawBytes'], utf8.encode(longMarkdown).length);
+    expect(
+      server.metrics['bodyPutStoredBytes'],
+      lessThan(server.metrics['bodyPutRawBytes']!),
+    );
+    expect(server.metrics['bodyReadCount'], 1);
+  });
 }

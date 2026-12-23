@@ -21,8 +21,22 @@ Future<void> main(List<String> arguments) async {
           initializeContentDatabase(path);
         case ['check']:
           openContentDatabase(path, checkOnly: true).close();
+        case ['storage-stats']:
+          stdout.writeln(jsonEncode(inspectContentDatabaseStorage(path)));
+        case ['compress-bodies']:
+          stdout.writeln(jsonEncode(compressContentBodies(path)));
+        case ['compress-bodies', '--vacuum']:
+          stdout.writeln(jsonEncode(compressContentBodies(path, vacuum: true)));
+        case ['decompress-bodies']:
+          stdout.writeln(jsonEncode(decompressContentBodies(path)));
+        case ['decompress-bodies', '--vacuum']:
+          stdout.writeln(
+            jsonEncode(decompressContentBodies(path, vacuum: true)),
+          );
         default:
-          stderr.writeln('用法：crdt_sync [init|check]');
+          stderr.writeln(
+            '用法：crdt_sync [init|check|storage-stats|compress-bodies [--vacuum]|decompress-bodies [--vacuum]]',
+          );
           exitCode = 64;
       }
       return;
