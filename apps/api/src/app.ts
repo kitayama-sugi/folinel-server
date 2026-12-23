@@ -9,6 +9,8 @@ import { aiProviderRoutes } from './routes/ai-providers';
 import { passwordResetRoutes } from './routes/auth-password-reset';
 import { registrationRoutes } from './routes/auth-registration';
 import { extensionLoginRoutes } from './routes/extension-login';
+import { opsAlertsRoutes } from './routes/ops-alerts';
+import { opsBackupRoutes } from './routes/ops-backup';
 import { qrLoginRoutes } from './routes/qr-login';
 import { siteSettingsRoutes } from './routes/site-settings';
 import { systemRoutes } from './routes/system';
@@ -37,6 +39,8 @@ export function createApp(authHandler?: AuthHandler, options: AppOptions = {}) {
     .use(siteSettingsRoutes())
     .use(vectorRoutes)
     .use(aiProviderRoutes)
+    .use(opsAlertsRoutes)
+    .use(opsBackupRoutes)
     .use(systemRoutes)
     .use(createOpenApiPlugin({ enabled: docsEnabled }));
 

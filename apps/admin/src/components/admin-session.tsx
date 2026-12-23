@@ -16,6 +16,8 @@ import {
   Waypoints,
   Sparkles,
   ChartColumn,
+  BellRing,
+  HardDriveDownload,
 } from "lucide-react"
 import { api, ApiError } from "@/lib/api"
 import { authClient } from "@/lib/auth-client"
@@ -33,6 +35,8 @@ import { AuditPage } from "./audit-page"
 import { SiteSettingsPage } from "./site-settings-page"
 import { ProviderSettingsPage } from "./provider-settings-page"
 import { AiUsagePage } from "./ai-usage-page"
+import { AlertSettingsPage } from "./alert-settings-page"
+import { BackupSettingsPage } from "./backup-settings-page"
 
 function SignOutButton() {
   const [busy, setBusy] = useState(false)
@@ -120,6 +124,8 @@ const pages = [
   { id: "users", label: "用户管理", icon: Users },
   { id: "codes", label: "兑换码", icon: Ticket },
   { id: "domains", label: "邮箱域名", icon: Globe2 },
+  { id: "alerts", label: "运维告警", icon: BellRing },
+  { id: "backups", label: "异地备份", icon: HardDriveDownload },
   { id: "audit", label: "操作审计", icon: ScrollText },
 ] as const
 type Page = (typeof pages)[number]["id"]
@@ -211,6 +217,10 @@ function Workspace({ profile }: { profile: AdminProfile }) {
               <CodesPage />
             ) : page === "domains" ? (
               <DomainsPage />
+            ) : page === "alerts" ? (
+              <AlertSettingsPage />
+            ) : page === "backups" ? (
+              <BackupSettingsPage />
             ) : (
               <AuditPage />
             )}

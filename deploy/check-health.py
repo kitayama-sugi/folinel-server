@@ -8,6 +8,7 @@
 4. 数据盘使用率（75% / 85%）与 SQLite 主库 / -wal 体积监控
 """
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -18,6 +19,11 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import alert_dispatch  # noqa: E402
 
 MIB = 1024 * 1024
 GIB = 1024 * 1024 * 1024
@@ -469,6 +475,32 @@ def save_state(path, state):
     os.replace(tmp, target)
 
 
+def build_alert_event(report, kind):
+    ts_iso = datetime.fromtimestamp(report['time'], tz=timezone.utc).strftime(
+        '%Y-%m-%dT%H:%M:%SZ'
+    )
+    level = report['level']
+    if kind == 'recovered':
+        title = 'Folinel 服务健康告警已恢复'
+        summary = '所有核心指标与服务已恢复正常。'
+    elif level == 'crit':
+        title = f"Folinel 严重告警（{len(report['alerts'])} 项）"
+        summary = '检测到严重异常，请立即排查服务器状态。'
+    else:
+        title = f"Folinel 运行警告（{len(report['alerts'])} 项）"
+        summary = '检测到指标超过预警阈值，请关注服务器运行情况。'
+    return {
+        'event': 'folinel_health_alert',
+        'kind': kind,
+        'level': level,
+        'title': title,
+        'summary': summary,
+        'timestampIso': ts_iso,
+        'alerts': report['alerts'],
+        'metrics': report['metrics'],
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--window-seconds', type=int, default=DEFAULT_THRESHOLDS['window_seconds'])
@@ -477,6 +509,8 @@ def main():
     parser.add_argument('--library-db', default='/var/lib/folinel-crdt/library.sqlite')
     parser.add_argument('--account-db', default='/var/lib/folinel/folinel.sqlite')
     parser.add_argument('--state-file', default='/var/lib/folinel-monitor/state.json')
+    parser.add_argument('--alert-config', default='/var/lib/folinel/runtime-alert-config.json')
+    parser.add_argument('--status-file', default='/var/lib/folinel/monitor-status.json')
     parser.add_argument('--webhook-url', default=os.environ.get('FOLINEL_ALERT_WEBHOOK_URL', ''))
     parser.add_argument('--cooldown-seconds', type=int, default=DEFAULT_THRESHOLDS['cooldown_seconds'])
     args = parser.parse_args()
@@ -513,20 +547,60 @@ def main():
         },
     }
 
-    if args.webhook_url:
+    runtime_cfg = alert_dispatch.load_runtime_alert_config(args.alert_config)
+    has_runtime_channels = bool(
+        runtime_cfg and runtime_cfg.get('enabled') and (runtime_cfg.get('channels') or [])
+    )
+    notifications = []
+    if has_runtime_channels or args.webhook_url:
+        cooldown = (
+            int(runtime_cfg.get('cooldownSeconds', args.cooldown_seconds))
+            if has_runtime_channels
+            else args.cooldown_seconds
+        )
         state = load_state(args.state_file)
         notify, kind, next_state = should_notify(
-            level, alerts, state, now, args.cooldown_seconds
+            level, alerts, state, now, cooldown
         )
         if notify:
-            try:
-                status = send_webhook(args.webhook_url, report, kind)
-                report['webhook'] = {'sent': True, 'kind': kind, 'status': status}
+            any_sent = False
+            if has_runtime_channels:
+                event = build_alert_event(report, kind)
+                notifications = alert_dispatch.dispatch_runtime_alerts(
+                    runtime_cfg, event, kind=kind, now_sec=now
+                )
+                if any(item.get('sent') for item in notifications):
+                    any_sent = True
+                report['notifications'] = notifications
+            if args.webhook_url:
+                try:
+                    status = send_webhook(args.webhook_url, report, kind)
+                    report['webhook'] = {'sent': True, 'kind': kind, 'status': status}
+                    any_sent = True
+                except (OSError, urllib.error.URLError) as exc:
+                    report['webhook'] = {'sent': False, 'kind': kind, 'error': type(exc).__name__}
+            if any_sent or kind == 'recovered':
                 save_state(args.state_file, next_state)
-            except (OSError, urllib.error.URLError) as exc:
-                report['webhook'] = {'sent': False, 'kind': kind, 'error': type(exc).__name__}
         else:
-            report['webhook'] = {'sent': False, 'reason': kind}
+            if args.webhook_url:
+                report['webhook'] = {'sent': False, 'reason': kind}
+            if has_runtime_channels:
+                report['notifications'] = []
+
+    try:
+        status_summary = {
+            'time': report['time'],
+            'level': report['level'],
+            'alerts': [
+                {'level': a['level'], 'code': a['code'], 'message': a['message']}
+                for a in alerts
+            ],
+        }
+        if notifications:
+            status_summary['notifications'] = notifications
+        alert_dispatch.write_shared_status(args.status_file, status_summary)
+    except OSError:
+        pass
 
     print(json.dumps(report, ensure_ascii=False))
     sys.exit(SEVERITY_ORDER[level])

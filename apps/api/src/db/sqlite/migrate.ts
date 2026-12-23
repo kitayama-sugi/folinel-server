@@ -78,6 +78,8 @@ export function migrationState(
     );
   if (recorded.length >= 15) tables.push('ai_provider', 'ai_settings');
   if (recorded.length >= 17) tables.push('ai_provider_usage');
+  if (recorded.length >= 18)
+    tables.push('alert_settings', 'alert_channel', 'backup_settings');
   return { tables, pending: recorded.length < expected.length };
 }
 

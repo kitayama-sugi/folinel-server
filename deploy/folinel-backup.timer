@@ -1,0 +1,12 @@
+[Unit]
+Description=Check and run Folinel off-site SQLite hot backup according to admin schedule
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+RandomizedDelaySec=60s
+AccuracySec=30s
+Unit=folinel-backup.service
+
+[Install]
+WantedBy=timers.target

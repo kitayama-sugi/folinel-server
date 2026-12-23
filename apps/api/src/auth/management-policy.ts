@@ -78,6 +78,8 @@ export async function requireAdminSession(
     siteSettings?: Array<'read' | 'publish'>;
     vectorProvider?: Array<'read' | 'publish'>;
     aiProvider?: Array<'read' | 'publish' | 'test'>;
+    opsAlert?: Array<'read' | 'publish' | 'test'>;
+    opsBackup?: Array<'read' | 'publish' | 'test' | 'run'>;
     session?: Array<'list' | 'revoke'>;
     membership?: Array<'get'>;
     redemptionCode?: Array<'create' | 'list' | 'get' | 'disable'>;

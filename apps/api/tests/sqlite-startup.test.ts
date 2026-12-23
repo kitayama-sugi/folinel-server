@@ -56,6 +56,9 @@ describe('SQLite 启动版本检查只读且不自动迁移', () => {
     'drop table ai_provider',
     'drop table ai_provider_usage',
     'drop table ai_settings',
+    'drop table alert_settings',
+    'drop table alert_channel',
+    'drop table backup_settings',
     'alter table ai_settings drop column max_output',
     'alter table ai_provider drop column paused',
   ])('不完整结构明确拒绝：%s', async (statement) => {

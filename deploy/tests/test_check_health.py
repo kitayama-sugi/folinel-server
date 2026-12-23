@@ -212,6 +212,25 @@ class CheckHealthTests(unittest.TestCase):
         self.assertIn('resp_headers delete', prod)
         self.assertIn('request>uri regexp', prod)
 
+    def test_build_alert_event_formats_warn_crit_and_recovered(self):
+        base_report = {
+            'time': 1766476800,
+            'level': 'warn',
+            'alerts': [{'level': 'warn', 'code': 'disk_usage_high', 'message': '磁盘 81%'}],
+            'metrics': {'storage': {'diskUsedPercent': 81.0}},
+        }
+        ev_warn = monitor.build_alert_event(base_report, 'alert')
+        self.assertEqual(ev_warn['level'], 'warn')
+        self.assertIn('运行警告', ev_warn['title'])
+        self.assertEqual(ev_warn['timestampIso'], '2025-12-23T08:00:00Z')
+
+        ev_crit = monitor.build_alert_event({**base_report, 'level': 'crit'}, 'alert')
+        self.assertIn('严重告警', ev_crit['title'])
+
+        ev_ok = monitor.build_alert_event({**base_report, 'level': 'ok', 'alerts': []}, 'recovered')
+        self.assertIn('恢复', ev_ok['title'])
+        self.assertEqual(ev_ok['kind'], 'recovered')
+
 
 if __name__ == '__main__':
     unittest.main()

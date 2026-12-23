@@ -12,7 +12,11 @@ function identity(row: Identity) {
 
 // 保持已有向量密钥的派生参数和存储格式；生成服务使用独立用途标识。
 export function providerKeys(
-  purpose: 'vector-provider-v1' | 'ai-provider-v1',
+  purpose:
+    | 'vector-provider-v1'
+    | 'ai-provider-v1'
+    | 'ops-alert-v1'
+    | 'ops-backup-v1',
   missing: () => Error,
 ) {
   function secret() {

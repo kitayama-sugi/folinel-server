@@ -98,3 +98,40 @@ export async function sendPasswordResetCode(
     throw new Error('找回密码验证码邮件发送失败。');
   }
 }
+
+export function isSmtpConfigured(): boolean {
+  const smtpHost = process.env.SMTP_HOST;
+  const smtpPort = Number(process.env.SMTP_PORT ?? 587);
+  const smtpUser = process.env.SMTP_USER;
+  const smtpPassword = process.env.SMTP_PASSWORD;
+  const smtpFrom = process.env.SMTP_FROM;
+  return Boolean(
+    smtpHost &&
+      Number.isInteger(smtpPort) &&
+      smtpPort >= 1 &&
+      smtpPort <= 65535 &&
+      smtpUser &&
+      smtpPassword &&
+      smtpFrom,
+  );
+}
+
+export async function sendAlertEmail(
+  recipients: string[],
+  subject: string,
+  text: string,
+  html: string,
+): Promise<void> {
+  const smtpFrom = process.env.SMTP_FROM;
+  if (!smtpFrom || recipients.length === 0) {
+    throw new Error('SMTP 配置无效。');
+  }
+  smtpTransport ??= createSmtpTransport();
+  await smtpTransport.sendMail({
+    from: smtpFrom,
+    to: recipients.join(', '),
+    subject,
+    text,
+    html,
+  });
+}
