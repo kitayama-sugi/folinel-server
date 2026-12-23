@@ -1,0 +1,102 @@
+{
+  "date": "2026-12-22",
+  "target": "72.18.200.218",
+  "sourceRevision": "b4b934da61abce77b06ea373a90f3119b6a2252e",
+  "scope": "同机隔离 API、Dart CRDT、Caddy；独立账号、基础会话和合成内容；未修改正式服务",
+  "workload": {
+    "devicesPerAccount": 2,
+    "bodyBytes": 20480,
+    "privateSyntheticBodies": true,
+    "operations": ["create_article", "update_title", "add_highlight", "update_highlight_color", "update_thought", "update_note", "remove_highlight", "delete_article"],
+    "largeStageAccountIntervalSeconds": 30,
+    "largeStageDevicePeriodSeconds": 60,
+    "maxInflightClientHttp": 64,
+    "maxServerSyncConcurrency": 16,
+    "connectConcurrency": 8,
+    "reconnectAccountRatio": 0.05,
+    "tlsVerification": "严格独立 CA 校验，不绕过证书验证"
+  },
+  "originalStages": [
+    {"accounts": 5, "sse": 10, "steadySeconds": 60, "passed": true, "operationsSucceeded": 109, "httpP95Ms": 488.27, "syncP95Ms": 1137.6},
+    {"accounts": 25, "sse": 50, "steadySeconds": 90, "passed": true, "operationsSucceeded": 395, "httpP95Ms": 477.6, "syncP95Ms": 1096},
+    {"accounts": 100, "sse": 200, "steadySeconds": 120.05, "passed": true, "operationsSucceeded": 1112, "httpP95Ms": 493.17, "syncP95Ms": 1183.66},
+    {"accounts": 250, "sse": 500, "steadySeconds": 300.29, "passed": true, "operationsSucceeded": 2436, "httpP95Ms": 527.91, "syncP95Ms": 1260.8},
+    {"accounts": 500, "sse": 1000, "steadySeconds": 301.09, "passed": false, "operationsSucceeded": 4615, "httpFinalFailures": 1, "bodyFailures": 2, "missedNotifications": 3, "httpP95Ms": 1562.15, "syncP95Ms": 11033.6}
+  ],
+  "retests": [
+    {
+      "accounts": 500, "sse": 1000, "steadySeconds": 301.13, "passed": true,
+      "operationsSucceeded": 4741, "httpAttempts": 12575, "httpFinalFailures": 0,
+      "consistencyChecks": 4766, "consistencyFailures": 0, "bodyChecks": 764, "bodyFailures": 0,
+      "missedNotifications": 0, "unexpectedDisconnects": 0,
+      "reconnectAccountsRecovered": 25, "httpP95Ms": 1178.38, "syncP95Ms": 6892.8
+    },
+    {
+      "accounts": 1000, "ssePeak": 1998, "steadySeconds": 140.8, "passed": false,
+      "operationsSucceeded": 1417, "httpRetries": 373, "missedNotifications": 2,
+      "httpP95Ms": 2396.03, "syncP95Ms": 71591.69,
+      "stopReason": "测试 Caddy 触及独立 MemoryMax=256M，被 cgroup OOM 杀死；不是整机内存耗尽",
+      "recovery": "只将测试 Caddy 上限改为 512M，并补充初次 SSE 有限重试；正式服务未修改"
+    }
+  ],
+  "longRun": {
+    "runId": "loadtest-1797916069-1",
+    "accounts": 1000,
+    "targetSse": 2000,
+    "lastProgressAt": "2026-12-22T05:56:41.984004Z",
+    "observedSteadySeconds": 2640,
+    "activeSseAtLastProgress": 2000,
+    "peakSseAtLastProgress": 2000,
+    "operationsSucceededAtLastProgress": 47450,
+    "operationsFailedAtLastProgress": 0,
+    "consistencyChecksAtLastProgress": 47500,
+    "consistencyFailuresAtLastProgress": 0,
+    "httpAttemptsAtLastProgress": 134640,
+    "httpAttemptFailuresAtLastProgress": 1805,
+    "httpFinalFailuresAtLastProgress": 0,
+    "notificationsReceivedAtLastProgress": 47454,
+    "missedNotificationsAtLastProgress": 4,
+    "unexpectedDisconnectsAtLastProgress": 2,
+    "reconnectConsistencyChecksAtLastProgress": 50,
+    "strictPassed": false,
+    "stopReason": "用户认为约 40 分钟非高峰基准已足够，主动结束；不继续等待一小时",
+    "finalJsonAvailable": false,
+    "httpP95Ms": null,
+    "syncP95Ms": null,
+    "reportLimitation": "停止后台任务未触发客户端最终 JSON 输出；此轮数值来自最后完整进度和独立资源采样，不冒充完整最终报告"
+  },
+  "longRunResources": {
+    "samplingNote": "整机 CPU 和可用内存，不全部归因于压测；测试 unit 内存为 cgroup MemoryCurrent，非纯 RSS",
+    "serverSamples": 288,
+    "serverSampleIntervalSeconds": 10,
+    "serverCpuPeakPercent": 19.97,
+    "serverAvailableMemoryMinMiB": 2571.64,
+    "testApiCgroupMemoryPeakMiB": 96.86,
+    "testCrdtCgroupMemoryPeakMiB": 286.33,
+    "testCaddyCgroupMemoryPeakMiB": 402.46,
+    "localSamples": 586,
+    "localSampleIntervalSeconds": 5,
+    "localCpuPeakPercent": 89.04,
+    "localAvailableMemoryMinMiB": 8998.61,
+    "clientRssPeakMiB": 1155.84,
+    "sustainedCpuSafetyStopTriggered": false,
+    "productionHealthyInAllSamples": true,
+    "productionPidsUnchangedInAllSamples": true
+  },
+  "cleanup": {
+    "originalIsolatedInstanceDeleted": true,
+    "productionPidsUnchanged": true,
+    "productionApiHealthy": true,
+    "productionCrdtHealthy": true
+  },
+  "conclusions": {
+    "highestStrictPassedAccounts": 500,
+    "highestStrictPassedSse": 1000,
+    "strictPassedSteadySeconds": 301.13,
+    "observed2000SseSteadySeconds": 2640,
+    "productionSseGlobalLimitUnchanged": 512,
+    "absoluteMaximumConcurrencyKnown": false,
+    "completeUnavailabilityPacketLossThresholdKnown": false,
+    "limitations": ["非晚高峰", "合成正文与受控操作频率，不等于真实任意业务负载", "2000 SSE 轮次有 4 次通知等待超时，不能声称零失败验收通过", "未进行全局网卡或正式服务丢包注入"]
+  }
+}

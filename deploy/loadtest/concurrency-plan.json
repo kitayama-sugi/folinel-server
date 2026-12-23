@@ -1,0 +1,11 @@
+[
+  {"users": 500, "seconds": 300, "interval": 30, "ramp-seconds": 60, "scenario": "mixed", "max-inflight": 64, "connect-concurrency": 16},
+  {"users": 750, "seconds": 300, "interval": 30, "ramp-seconds": 60, "scenario": "mixed", "max-inflight": 64, "connect-concurrency": 16},
+  {"users": 1000, "seconds": 120, "interval": 30, "ramp-seconds": 60, "scenario": "mixed", "max-inflight": 64, "connect-concurrency": 16},
+  {"users": 1250, "seconds": 120, "interval": 30, "ramp-seconds": 60, "scenario": "mixed", "max-inflight": 64, "connect-concurrency": 16},
+  {"users": 1500, "seconds": 120, "interval": 30, "ramp-seconds": 60, "scenario": "mixed", "max-inflight": 64, "connect-concurrency": 16},
+  {"users": 2000, "seconds": 120, "interval": 30, "ramp-seconds": 60, "scenario": "mixed", "max-inflight": 64, "connect-concurrency": 16},
+  {"users": 2500, "seconds": 120, "interval": 30, "ramp-seconds": 60, "scenario": "mixed", "max-inflight": 64, "connect-concurrency": 16},
+  {"users": 3000, "seconds": 120, "interval": 30, "ramp-seconds": 60, "scenario": "mixed", "max-inflight": 64, "connect-concurrency": 16},
+  {"users": 4000, "seconds": 120, "interval": 30, "ramp-seconds": 60, "scenario": "mixed", "max-inflight": 64, "connect-concurrency": 16}
+]

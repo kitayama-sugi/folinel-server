@@ -1,0 +1,54 @@
+{
+  "date": "2026-12-22",
+  "host": "72.18.200.218",
+  "sourceRevision": "b4b934da61abce77b06ea373a90f3119b6a2252e",
+  "workload": {"devicesPerAccount": 2, "scenario": "mixed", "intervalSecondsPerAccount": 30, "syntheticBodyBytes": 20480, "maxInflightHttp": 64, "connectConcurrency": 16, "rampSeconds": 60, "reconnectAccountRatio": 0.05, "network": "normal, no simulated loss"},
+  "acceptance": "完整稳态、完整SSE目标、所有账号至少完成一次真实业务，最终HTTP/业务/通知/正文/一致性/重连失败为零。HTTP延迟为单次尝试；同步延迟包括排队、重试与双端确认。短档中止或少量成功不算容量通过。",
+  "conclusions": {
+    "highestCompletedStrictPassUsers": 500,
+    "highestCompletedStrictPassSseConnections": 1000,
+    "firstCompletedObservedDegradedUsers": 1000,
+    "incompleteMonitorStoppedUsers": 750,
+    "highestObservedSsePeak": 4080,
+    "highestObservedFullSseTarget": 4000,
+    "absoluteMaximumDetermined": false,
+    "meaning": "500个账号同时在线、每账号双设备和约30秒一次业务，已在隔离配置下完成5分钟零最终失败复测；不是500个HTTP请求同一瞬间并发，也不是正式配置已支持1000SSE。",
+    "limitations": [
+      "750账号运行到稳态134.55秒时远端关闭监控SSH，安全停载；当时750账号均完成业务、无最终失败，但不能补称5分钟通过。",
+      "1000/1250/1500/2000账号短档真实退化，包括通知失败、最终HTTP失败、重连失败或大量业务积压。",
+      "2500及以后混入大量HTTP403，4000档健康探针也是403；访问被拒绝不是服务器资源极限，不能将这些档叫物理容量上限。未确认403的具体来源，不改正式防火墙或放宽测试实例访问控制。",
+      "高档各目标稳态120秒，集中首次建正文比长期平均业务更重；大量未完成业务在正常停载时取消，不能因失败计数为零当作通过。",
+      "测试包含本机HTTP并发64、服务端同步并发16、网络路径和同机正式负载。没有证明服务器物理最大值或长期可靠性。"
+    ]
+  },
+  "refinedSweep": [
+    {"users": 500, "strictPassed": true, "classification": "strict_pass", "exitCode": 0, "steadySeconds": 300.29, "ssePeak": 1000, "successfulAccounts": 500, "operationsSucceeded": 4749, "operationsFailed": 0, "httpAttempts": 12578, "httpRetries": 0, "httpFinalFailures": 0, "missedNotifications": 0, "httpP95Ms": 1175.66, "httpP99Ms": 1615.28, "syncP95Ms": 5626.51, "syncP99Ms": 7848.56, "consistencyChecks": 4774, "consistencyFailures": 0, "bodyChecks": 772, "bodyFailures": 0, "extensionSnapshotChecks": 500, "extensionSnapshotFailures": 0, "reconnectTargetAccounts": 25, "reconnectRecoveredAccounts": 25, "reconnectFailedAccounts": 0, "allNineBusinessStepsExecuted": true},
+    {"users": 750, "strictPassed": false, "classification": "safety_stop_monitor_disconnected", "exitCode": 1, "status": "aborted_sigterm", "steadySeconds": 134.55, "steadyTargetSeconds": 300, "ssePeak": 1500, "sseActiveAtEnd": 1498, "successfulAccounts": 750, "operationsSucceeded": 2213, "operationsFailed": 0, "httpAttempts": 7840, "httpRetries": 18, "httpFinalFailures": 0, "missedNotifications": 0, "httpP95Ms": 1890.91, "httpP99Ms": 3247.54, "syncP95Ms": 35471.77, "syncP99Ms": 36672.36, "consistencyChecks": 2232, "consistencyFailures": 0, "bodyChecks": 769, "bodyFailures": 0, "reconnectTargetAccounts": 38, "reconnectAttemptedAccounts": 20, "reconnectRecoveredAccounts": 19, "reconnectFailedAccounts": 0, "note": "监控错误原文：Connection to 72.18.200.218 closed by remote host. 不能把监控安全停载归为业务失败或补称完整通过。"}
+  ],
+  "highSweep": [
+    {"users": 1000, "strictPassed": false, "classification": "degraded", "steadySeconds": 121.45, "ssePeak": 2000, "operationsSucceeded": 1336, "operationsFailed": 3, "httpAttempts": 7936, "httpRetries": 1, "httpFinalFailures": 3, "missedNotifications": 2, "httpP95Ms": 2194.2, "httpP99Ms": 3497.98, "syncP95Ms": 62216.69, "syncP99Ms": 63249.2, "consistencyFailures": 0, "reconnectFailedAccounts": 0},
+    {"users": 1250, "strictPassed": false, "classification": "degraded", "steadySeconds": 120.0, "ssePeak": 2500, "operationsSucceeded": 1327, "operationsFailed": 0, "httpAttempts": 9058, "httpRetries": 184, "httpFinalFailures": 0, "missedNotifications": 1, "httpP95Ms": 2552.86, "httpP99Ms": 4281.81, "syncP95Ms": 89785.21, "syncP99Ms": 93138.68, "consistencyFailures": 0, "reconnectFailedAccounts": 0},
+    {"users": 1500, "strictPassed": false, "classification": "inadequate_business_coverage_and_failures", "steadySeconds": 120.3, "ssePeak": 3000, "operationsSucceeded": 190, "operationsFailed": 2, "httpAttempts": 8681, "httpRetries": 1150, "httpFinalFailures": 3, "missedNotifications": 0, "httpP95Ms": 2645.24, "httpP99Ms": 3841.22, "syncP95Ms": 112107.52, "syncP99Ms": 115384.32, "consistencyFailures": 0, "reconnectFailedAccounts": 0},
+    {"users": 2000, "strictPassed": false, "classification": "inadequate_business_coverage_and_reconnect_failure", "steadySeconds": 120.95, "ssePeak": 4000, "operationsSucceeded": 93, "operationsFailed": 0, "httpAttempts": 11102, "httpRetries": 2539, "httpFinalFailures": 0, "missedNotifications": 0, "httpP95Ms": 1768.86, "httpP99Ms": 2468.45, "syncP95Ms": 113280.0, "syncP99Ms": 117811.2, "consistencyFailures": 0, "reconnectFailedAccounts": 1},
+    {"users": 2500, "strictPassed": false, "classification": "access_rejected_not_capacity", "abortReason": "all_operations_failed", "steadySeconds": 3.45, "ssePeak": 4080, "operationsSucceeded": 0, "operationsFailed": 100, "httpAttempts": 5179, "httpFinalFailures": 741, "http403Attempts": 737, "note": "有界重试后无业务成功，但混入403访问拒绝，不作为容量上界。"},
+    {"users": 3000, "strictPassed": false, "classification": "access_rejected_not_capacity", "abortReason": "startup_connection_failure", "steadySeconds": 0, "ssePeak": 3101, "operationsSucceeded": 0, "httpAttempts": 4787, "httpFinalFailures": 1666, "http403Attempts": 1666},
+    {"users": 4000, "strictPassed": false, "classification": "access_rejected_not_capacity", "abortReason": "health_check_failed", "steadySeconds": 0, "ssePeak": 0, "operationsSucceeded": 0, "httpAttempts": 1, "httpFinalFailures": 1, "http403Attempts": 1}
+  ],
+  "toolIssuesPreserved": [
+    "首次低档复测准备成功，但统计接线缩进错误导致执行器未启动业务；自动清理正常。修复后重跑，不把工具故障计为服务器失败。",
+    "原高档报告没有精确成功账号数；后续加入去重successfulAccounts。对1500/2000档成功业务总数低于账号数的事实明确判覆盖不足。",
+    "后续执行器将403单独标记access_rejected_not_capacity并停止升档，不再继续把访问拒绝当容量失败。"
+  ],
+  "resources": {
+    "scope": "CPU和可用内存为整机；测试服务内存为cgroup；客户端RSS为单个Dart进程；瞬时峰值不等于持续保护触发。",
+    "highSweep": {"serverSamples": 192, "localSamples": 454, "serverCpuPeakPercent": 18.78, "serverAvailableMinMiB": 2291.65, "localCpuPeakPercent": 93.27, "localAvailableMinMiB": 7954.76, "localRssPeakMiB": 691.23, "testApiMemoryPeakMiB": 97.99, "testCrdtMemoryPeakMiB": 269.05, "testCaddyMemoryPeakMiB": 703.98},
+    "refinedSweep": {"serverSamples": 59, "localSamples": 122, "serverCpuPeakPercent": 10.79, "serverAvailableMinMiB": 2678.84, "localCpuPeakPercent": 86.82, "localAvailableMinMiB": 9135.82, "localRssPeakMiB": 407.90},
+    "productionAllSamplesHealthyAndPidsUnchanged": true,
+    "testProcessesActiveDuringHighSweep": true,
+    "highSweepSafetyStops": [],
+    "refinedSweepSafetyStops": ["server_monitor_disconnected"]
+  },
+  "productionConfigurationUnchanged": {"globalSseLimit": 512, "syncConcurrency": 16, "pids": {"folinel": 413429, "folinel-crdt": 413430, "caddy": 7707}, "release": "/opt/folinel/releases/20261220T104128-b4b934d"},
+  "cleanup": {"highSweep": "cleaned; production healthy and PIDs unchanged", "failedPrepareSweep": "cleaned; production healthy and PIDs unchanged", "refinedSweep": "cleaned; production healthy and PIDs unchanged"},
+  "verification": {"pythonTestsPassed": 39, "dartClientAndSseTestsPassed": 21, "dartStaticAnalysis": "No issues found", "clientCompilation": "passed in actual run preparation"}
+}

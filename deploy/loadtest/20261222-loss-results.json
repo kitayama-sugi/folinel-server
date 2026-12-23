@@ -1,0 +1,74 @@
+{
+  "date": "2026-12-22",
+  "host": "72.18.200.218",
+  "sourceRevision": "b4b934da61abce77b06ea373a90f3119b6a2252e",
+  "scope": "本机到同机隔离实例的真实双设备 CRDT、正文与 SSE；不操作正式业务库、密钥或代理",
+  "networkModel": "rootless unshare + slirp4netns；仅隔离 tap0 客户端出站随机 netem 丢包，含 TCP ACK；严格 TLS；不是公网双向模型",
+  "workload": {"users": 25, "sseTarget": 50, "steadyTargetSeconds": 90, "intervalSeconds": 5, "rampSeconds": 5, "maxInflightHttp": 64, "connectConcurrency": 8, "syntheticBodyBytes": 20480, "reconnectAccountRatio": 0.05},
+  "acceptance": "完整稳态、全部目标 SSE、最终 HTTP/业务/正文/一致性/通知/重连失败均为零。允许有限传输重试；未定义流畅性 SLA。探测流程退出 0 不表示各档通过。",
+  "conclusions": {
+    "highestObservedStrictPassLossPercent": 60,
+    "firstObservedDegradedLossPercent": 70,
+    "firstObservedInitializationFailureAfterSixHealthAttemptsLossPercent": 80,
+    "strictBoundaryBracketPercent": [60, 70],
+    "businessAvailabilityBoundaryBracketPercent": [70, 80],
+    "caveat": "每档约90秒，随机丢包且没有足够重复样本估计可靠性；区间不是精确物理上限或长期保证。60%虽零最终失败，同步P95约36秒；70%仍有业务成功，但连接与通知明显退化。80%以上本次无法初始化，不等于证明所有网络条件下绝不可能同步。"
+  },
+  "initialSweep": [
+    {"lossPercent": 0, "exitCode": 0, "strictPassed": true, "operationsSucceeded": 394, "httpAttempts": 972, "httpFinalFailures": 0, "missedNotifications": 0, "httpP95Ms": 462.63, "syncP95Ms": 1030.4},
+    {"lossPercent": 1, "exitCode": 0, "strictPassed": true, "operationsSucceeded": 393, "httpAttempts": 971, "httpFinalFailures": 0, "missedNotifications": 0, "httpP95Ms": 470.47, "syncP95Ms": 1066.88},
+    {"lossPercent": 3, "exitCode": 0, "strictPassed": true, "operationsSucceeded": 390, "httpAttempts": 966, "httpFinalFailures": 0, "missedNotifications": 0, "httpP95Ms": 545.6, "syncP95Ms": 1253.33},
+    {"lossPercent": 5, "exitCode": 0, "strictPassed": true, "operationsSucceeded": 388, "httpAttempts": 960, "httpFinalFailures": 0, "missedNotifications": 0, "httpP95Ms": 541.33, "syncP95Ms": 1196.22},
+    {"lossPercent": 10, "exitCode": 0, "strictPassed": true, "operationsSucceeded": 377, "httpAttempts": 938, "httpFinalFailures": 0, "missedNotifications": 0, "httpP95Ms": 792.8, "syncP95Ms": 1539.2},
+    {"lossPercent": 20, "exitCode": 143, "strictPassed": false, "classification": "test_client_shutdown_error", "businessReportPassed": true, "operationsSucceeded": 375, "note": "完整业务报告已写出，但旧Dart CLI残留平台句柄未退出；人工向专用包装器发送TERM并有界回收。原始run-summary错误地只按报告标为strict_pass，本文件纠正，未覆盖原始证据。"},
+    {"lossPercent": 30, "exitCode": 143, "strictPassed": false, "classification": "test_client_shutdown_error", "businessReportPassed": true, "operationsSucceeded": 323, "note": "同上；之后全轮使用修复后的CLI，20/30%均复测通过。"},
+    {"lossPercent": 50, "exitCode": 1, "strictPassed": false, "abortReason": "health_check_failed", "healthAttempts": 1, "operationsSucceeded": 0, "note": "单次探针超时不足以判定不可用；后续有限重试复测通过。"},
+    {"lossPercent": 70, "exitCode": 1, "strictPassed": false, "classification": "initialization_failed_or_partial", "httpAttempts": 118, "httpRetries": 69, "httpFinalFailures": 3, "ssePeak": 36, "operationsSucceeded": 0},
+    {"lossPercent": 90, "exitCode": 1, "strictPassed": false, "abortReason": "health_check_failed", "healthAttempts": 1, "operationsSucceeded": 0},
+    {"lossPercent": 100, "exitCode": 1, "strictPassed": false, "abortReason": "health_check_failed", "healthAttempts": 1, "operationsSucceeded": 0}
+  ],
+  "refinedSweep": [
+    {"lossPercent": 20, "strictPassed": true, "exitCode": 0, "steadyElapsedSeconds": 96.01, "ssePeak": 50, "operationsSucceeded": 362, "operationsFailed": 0, "httpAttempts": 914, "httpRetries": 0, "httpFinalFailures": 0, "missedNotifications": 0, "httpP95Ms": 1552.64, "syncP95Ms": 2711.04},
+    {"lossPercent": 30, "strictPassed": true, "exitCode": 0, "steadyElapsedSeconds": 90.72, "ssePeak": 50, "operationsSucceeded": 310, "operationsFailed": 0, "httpAttempts": 814, "httpRetries": 4, "httpFinalFailures": 0, "missedNotifications": 0, "httpP95Ms": 2704.64, "syncP95Ms": 6272.0},
+    {"lossPercent": 35, "strictPassed": true, "exitCode": 0, "steadyElapsedSeconds": 91.96, "ssePeak": 50, "operationsSucceeded": 295, "operationsFailed": 0, "httpAttempts": 784, "httpRetries": 9, "httpFinalFailures": 0, "missedNotifications": 0, "httpP95Ms": 3387.73, "syncP95Ms": 7120.0},
+    {"lossPercent": 40, "strictPassed": true, "exitCode": 0, "steadyElapsedSeconds": 97.62, "ssePeak": 50, "operationsSucceeded": 258, "operationsFailed": 0, "httpAttempts": 715, "httpRetries": 15, "httpFinalFailures": 0, "missedNotifications": 0, "httpP95Ms": 6421.33, "syncP95Ms": 11801.6},
+    {"lossPercent": 45, "strictPassed": true, "exitCode": 0, "steadyElapsedSeconds": 97.91, "ssePeak": 50, "operationsSucceeded": 198, "operationsFailed": 0, "httpAttempts": 593, "httpRetries": 25, "httpFinalFailures": 0, "missedNotifications": 0, "httpP95Ms": 13557.03, "syncP95Ms": 17177.6},
+    {"lossPercent": 50, "strictPassed": true, "exitCode": 0, "steadyElapsedSeconds": 103.68, "ssePeak": 50, "operationsSucceeded": 172, "operationsFailed": 0, "httpAttempts": 531, "httpRetries": 33, "httpFinalFailures": 0, "missedNotifications": 0, "httpP95Ms": 15014.84, "syncP95Ms": 24268.8},
+    {"lossPercent": 60, "strictPassed": true, "exitCode": 0, "steadyElapsedSeconds": 104.73, "ssePeak": 50, "operationsSucceeded": 106, "operationsFailed": 0, "httpAttempts": 423, "httpRetries": 68, "httpFinalFailures": 0, "missedNotifications": 0, "httpP95Ms": 16857.6, "syncP95Ms": 36249.6},
+    {"lossPercent": 70, "strictPassed": false, "exitCode": 0, "classification": "degraded_but_business_succeeded", "steadyElapsedSeconds": 104.9, "ssePeak": 42, "sseConnectFailures": 40, "operationsSucceeded": 31, "operationsFailed": 0, "httpAttempts": 349, "httpRetries": 163, "httpFinalFailures": 5, "missedNotifications": 5, "syncP95Ms": 75161.6, "consistencyChecks": 31, "consistencyFailures": 0, "bodyChecks": 19, "bodyFailures": 0},
+    {"lossPercent": 80, "strictPassed": false, "exitCode": 1, "abortReason": "health_check_failed", "healthAttempts": 6, "httpRetries": 5, "httpFinalFailures": 1, "ssePeak": 0, "operationsSucceeded": 0},
+    {"lossPercent": 90, "strictPassed": false, "exitCode": 1, "abortReason": "health_check_failed", "healthAttempts": 6, "httpRetries": 5, "httpFinalFailures": 1, "ssePeak": 0, "operationsSucceeded": 0},
+    {"lossPercent": 100, "strictPassed": false, "exitCode": 1, "abortReason": "health_check_failed", "healthAttempts": 6, "httpRetries": 5, "httpFinalFailures": 1, "ssePeak": 0, "operationsSucceeded": 0}
+  ],
+  "tailLatencyP99": {
+    "units": "milliseconds",
+    "semantics": "HTTP为单次尝试延迟，包含失败尝试；端到端同步包含重试与双端确认。原始报告以有界直方图估计分位数；短档P99仅作参考，不能掩盖最终失败率。",
+    "initialSweep": [
+      {"lossPercent": 0, "httpP99Ms": 897.28, "syncP99Ms": 1504.96},
+      {"lossPercent": 1, "httpP99Ms": 878.66, "syncP99Ms": 1537.49},
+      {"lossPercent": 3, "httpP99Ms": 922.72, "syncP99Ms": 1795.2},
+      {"lossPercent": 5, "httpP99Ms": 904.96, "syncP99Ms": 2447.36},
+      {"lossPercent": 10, "httpP99Ms": 1130.24, "syncP99Ms": 2151.36}
+    ],
+    "refinedSweep": [
+      {"lossPercent": 20, "httpP99Ms": 3566.08, "syncP99Ms": 4449.28},
+      {"lossPercent": 30, "httpP99Ms": 13458.77, "syncP99Ms": 18329.6},
+      {"lossPercent": 35, "httpP99Ms": 14922.24, "syncP99Ms": 17945.6},
+      {"lossPercent": 40, "httpP99Ms": 15150.08, "syncP99Ms": 19875.84},
+      {"lossPercent": 45, "httpP99Ms": 15276.16, "syncP99Ms": 40980.48},
+      {"lossPercent": 50, "httpP99Ms": 19138.56, "syncP99Ms": 62013.44},
+      {"lossPercent": 60, "httpP99Ms": 28554.24, "syncP99Ms": 40898.56},
+      {"lossPercent": 70, "httpP99Ms": 33812.48, "syncP99Ms": 83610.09}
+    ]
+  },
+  "resources": {
+    "scope": "CPU/可用内存为整机；客户端RSS包括命名空间客户端与slirp进程树，不只Dart；瞬时CPU峰值不是持续保护触发。",
+    "initialSweep": {"serverCpuPeakPercent": 4.12, "serverAvailableMinMiB": 3032.81, "localCpuPeakPercent": 81.92, "localAvailableMinMiB": 9757.23, "localRssPeakMiB": 109.81},
+    "refinedSweep": {"serverCpuPeakPercent": 4.11, "serverAvailableMinMiB": 3031.99, "localCpuPeakPercent": 92.06, "localAvailableMinMiB": 9486.68, "localRssPeakMiB": 140.72},
+    "productionAllSamplesHealthyAndPidsUnchanged": true,
+    "safetyStopReasons": []
+  },
+  "cleanup": {"bothRemoteRootsRemoved": true, "bothRunsCleanupReportedProductionHealthyAndPidsUnchanged": true, "credentialsRemovedByRunner": true},
+  "rawEvidence": "本次session scratch中的loss-boundary与loss-refined目录，含plan/session/run-summary/stage-N和两端metrics；不提交测试凭据。",
+  "verification": {"pythonTestsPassed": 37, "dartClientAndSseTestsPassedAfterFix": 21, "dartStaticAnalysis": "No issues found"}
+}

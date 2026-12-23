@@ -1,0 +1,34 @@
+case,group,users,lossPct,opsSucceeded,opsTotal,httpRps,httpSuccessRate,httpP95Ms,e2eP50Ms,e2eP95Ms,e2eP99Ms,weakE2eP95Ms,weakHttpSucc,consistencyFailures,diskUtilPeakPct,hostCpuAvgPct,extra
+burst_cold_open_100,burst,100,0,0,0,27.28,1.0,6472.53,0.0,0.0,0.0,,,0,90.99,9.8,"{""type"": ""cold_open"", ""readyDevices"": 200, ""targetDevices"": 200}"
+burst_cold_open_200,burst,200,0,0,0,66.88,1.0,4393.6,0.0,0.0,0.0,,,0,89.94,12.68,"{""type"": ""cold_open"", ""readyDevices"": 400, ""targetDevices"": 400}"
+burst_db_busy_sse,burst,20,0,294,294,29.47,1.0,1072.64,1184.0,2451.2,3636.74,,,0,88.12,15.08,"{""type"": ""db_busy_sse"", ""heavyWriters"": 10, ""sseProbes"": 10}"
+burst_fanout_pull_100,burst,100,0,100,100,38.66,1.0,8595.2,6336.0,10467.56,10682.86,,,0,94.51,10.62,"{""type"": ""fanout_pull"", ""users"": 100}"
+burst_fg_resume_100,burst,100,0,200,200,619.15,1.0,308.98,0.0,0.0,0.0,,,0,0.0,21.29,"{""type"": ""foreground_resume"", ""succeededPulls"": 200, ""target"": 200}"
+burst_mass_save_50,burst,50,0,50,50,40.55,1.0,3683.2,3737.6,4988.29,4988.29,,,0,88.75,11.46,"{""type"": ""mass_save"", ""users"": 50, ""bodyBytes"": 51200}"
+burst_outage_jitter_50,burst,50,0,50,50,33.14,1.0,167.6,0.0,0.0,0.0,,,0,62.8,9.91,"{""type"": ""outage_recovery"", ""recovered"": 50, ""total"": 50}"
+burst_outage_nojitter_50,burst,50,0,50,50,41.44,1.0,1724.8,0.0,0.0,0.0,,,0,74.91,9.09,"{""type"": ""outage_recovery"", ""recovered"": 50, ""total"": 50}"
+burst_spike_10x,burst,50,0,333,333,12.38,1.0,412.75,140.89,1035.2,1322.88,,,0,91.33,4.88,"{""type"": ""traffic_spike"", ""spikeMultiplier"": 10.0, ""baselineOps"": 36, ""baselineFails"": 0, ""spikeOps"": 247, ""spikeFails"": 0, ""recoveryOps"": 50, ""recoveryFails"": 0}"
+burst_spike_2x,burst,50,0,165,165,6.63,1.0,225.8,95.0,412.0,613.6,,,0,62.62,4.01,"{""type"": ""traffic_spike"", ""spikeMultiplier"": 2.0, ""baselineOps"": 36, ""baselineFails"": 0, ""spikeOps"": 79, ""spikeFails"": 0, ""recoveryOps"": 50, ""recoveryFails"": 0}"
+burst_spike_5x,burst,50,0,234,234,8.75,1.0,156.4,79.5,369.6,501.28,,,0,57.16,3.98,"{""type"": ""traffic_spike"", ""spikeMultiplier"": 5.0, ""baselineOps"": 36, ""baselineFails"": 0, ""spikeOps"": 148, ""spikeFails"": 0, ""recoveryOps"": 50, ""recoveryFails"": 0}"
+iso_10pct_weak,isolation,72N+8W,10,124/12,124/12,8.73,1.0,190.27,114.0,438.4,536.32,3123.2,1.0,0,84.78,4.66,"{""group"": ""isolation"", ""normalUsers"": 72, ""weakUsers"": 8, ""weakLossPct"": 10, ""weakDelayOnewayMs"": 100, ""weakFlapping"": false}"
+iso_30pct_flapping,isolation,56N+24W,10,103/35,103/35,7.09,1.0,144.1,80.5,319.2,447.52,3104.0,1.0,0,84.99,5.4,"{""group"": ""isolation"", ""normalUsers"": 56, ""weakUsers"": 24, ""weakLossPct"": 10, ""weakDelayOnewayMs"": 100, ""weakFlapping"": true}"
+iso_30pct_weak,isolation,56N+24W,10,102/41,102/41,7.04,1.0,129.2,68.0,382.4,524.31,2236.8,1.0,0,79.25,4.94,"{""group"": ""isolation"", ""normalUsers"": 56, ""weakUsers"": 24, ""weakLossPct"": 10, ""weakDelayOnewayMs"": 100, ""weakFlapping"": false}"
+iso_control_0pct_weak,isolation,80N+0W,0,138/0,138/0,9.71,1.0,236.6,94.67,662.4,755.84,,,0,93.93,5.18,"{""group"": ""isolation"", ""normalUsers"": 80, ""weakUsers"": 0, ""weakLossPct"": 0, ""weakDelayOnewayMs"": 0, ""weakFlapping"": false}"
+mat_u25_loss0,matrix,25,0,30,30,3.17,1.0,179.6,229.33,420.0,426.13,,,0,40.25,3.33,{}
+mat_u25_loss10,matrix,25,10,26,26,2.97,1.0,508.8,512.0,1388.8,1455.36,,,0,59.52,3.59,{}
+mat_u25_loss20,matrix,25,20,27,27,3.0,1.0,1136.0,1016.0,5542.4,7354.88,,,0,45.32,3.48,{}
+mat_u25_loss5,matrix,25,5,32,32,3.29,1.0,434.0,256.0,908.8,1347.75,,,0,54.78,3.56,{}
+mat_u50_loss0,matrix,50,0,61,61,6.4,1.0,238.4,283.2,543.2,613.44,,,0,90.2,4.75,{}
+mat_u50_loss1,matrix,50,1,63,63,6.49,1.0,317.2,244.0,669.6,814.71,,,0,92.59,4.12,{}
+mat_u50_loss10,matrix,50,10,65,65,6.6,1.0,590.4,488.0,1328.0,4953.6,,,0,80.93,4.27,{}
+mat_u50_loss20,matrix,50,20,53,53,6.03,1.0,1180.8,762.67,2276.27,5496.32,,,0,64.96,4.1,{}
+mat_u50_loss3,matrix,50,3,54,54,5.97,1.0,456.27,360.0,1094.4,1119.2,,,0,92.73,4.42,{}
+mat_u50_loss5,matrix,50,5,60,60,6.34,1.0,437.07,230.0,672.0,2053.95,,,0,87.56,4.26,{}
+mat_u75_loss0,matrix,75,0,83,83,9.06,1.0,225.2,235.27,573.6,901.44,,,0,96.12,5.56,{}
+mat_u75_loss10,matrix,75,10,83,83,9.09,1.0,664.8,664.0,1531.2,2325.76,,,0,90.7,5.13,{}
+mat_u75_loss20,matrix,75,20,78,78,8.77,1.0,1144.53,928.0,3340.8,12912.64,,,0,89.35,4.9,{}
+mat_u75_loss5,matrix,75,5,78,78,8.77,1.0,449.73,544.0,995.2,1357.72,,,0,89.35,5.25,{}
+mat_u90_loss0,matrix,90,0,104,104,11.11,1.0,337.76,309.33,670.4,766.72,,,0,89.96,5.89,{}
+mat_u90_loss10,matrix,90,10,92,92,10.43,1.0,664.0,688.0,1446.4,1730.29,,,0,88.92,5.6,{}
+mat_u90_loss20,matrix,90,20,90,90,10.31,1.0,1023.2,1120.0,2752.0,5145.6,,,0,85.05,5.94,{}
+mat_u90_loss5,matrix,90,5,93,93,10.49,1.0,980.8,1336.0,2745.6,2873.33,,,0,95.25,5.81,{}
