@@ -144,7 +144,7 @@ export function AiPromptsPage() {
           </div>
           <fieldset disabled={pending} className="grid min-w-0 gap-4">
             {tasks.map(([task, label]) => (
-              <div className="data-panel min-w-0 p-5" key={task}>
+              <div className="data-panel min-w-0 p-4 sm:p-5" key={task}>
                 <Field label={`${label} · ${task}`}>
                   <textarea
                     name={task}
@@ -159,22 +159,19 @@ export function AiPromptsPage() {
                       setNotice("")
                       if (!mustReload) setError("")
                     }}
-                    className="w-full resize-y rounded-md border border-input bg-background px-3 py-2 text-sm"
+                    className="min-h-[120px] resize-y leading-relaxed"
                   />
                 </Field>
               </div>
             ))}
           </fieldset>
-          <div className="sticky bottom-0 z-10 mt-4 flex flex-wrap items-center gap-3 border-t bg-background py-4">
+          <div className="sticky-action-bar">
             {error ? (
-              <p role="alert" className="error-message mr-auto">
+              <p role="alert" className="error-message sticky-action-status">
                 {error}
               </p>
             ) : (
-              <span
-                role="status"
-                className="mr-auto text-xs text-muted-foreground"
-              >
+              <span role="status" className="sticky-action-status">
                 {notice || (dirty ? "有未发布的修改" : "已加载当前配置")}
               </span>
             )}

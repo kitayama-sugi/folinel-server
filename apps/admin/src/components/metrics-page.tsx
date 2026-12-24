@@ -109,7 +109,7 @@ function formatTooltipTime(tsSec: number): string {
 
 function levelBadge(level: "ok" | "warn" | "crit") {
   if (level === "ok") return <Badge tone="positive">健康</Badge>
-  if (level === "warn") return <Badge tone="accent">警告</Badge>
+  if (level === "warn") return <Badge tone="warning">警告</Badge>
   return <Badge tone="danger">严重</Badge>
 }
 
@@ -134,30 +134,11 @@ function MetricTooltip({
   if (!active || !payload || payload.length === 0) return null
   const ts = typeof label === "number" ? label : Number(label)
   return (
-    <div
-      style={{
-        backgroundColor: "var(--popover)",
-        color: "var(--popover-foreground)",
-        border: "1px solid var(--border)",
-        borderRadius: 8,
-        padding: "10px 12px",
-        fontSize: 12,
-        boxShadow: "0 8px 24px rgba(0,0,0,0.14)",
-        minWidth: 180,
-      }}
-    >
-      <div
-        className="mono"
-        style={{
-          color: "var(--muted-foreground)",
-          marginBottom: 6,
-          paddingBottom: 5,
-          borderBottom: "1px solid var(--border)",
-        }}
-      >
+    <div className="metric-tooltip">
+      <div className="metric-tooltip-time mono">
         {Number.isFinite(ts) ? formatTooltipTime(ts) : String(label ?? "")}
       </div>
-      <div style={{ display: "grid", gap: 4 }}>
+      <div className="metric-tooltip-list">
         {payload.map((entry, idx) => {
           const rawVal = Array.isArray(entry.value)
             ? entry.value[0]
@@ -165,29 +146,17 @@ function MetricTooltip({
           const numVal = typeof rawVal === "number" ? rawVal : Number(rawVal)
           const key = String(entry.dataKey ?? idx)
           return (
-            <div
-              key={`${key}-${idx}`}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 14,
-              }}
-            >
-              <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <div key={`${key}-${idx}`} className="metric-tooltip-row">
+              <span className="flex items-center gap-1.5 min-w-0">
                 <span
+                  className="inline-block size-2 shrink-0 rounded-full"
                   style={{
-                    width: 8,
-                    height: 8,
-                    borderRadius: "50%",
                     backgroundColor: entry.color ?? CHART_COLORS.emerald,
-                    display: "inline-block",
-                    flexShrink: 0,
                   }}
                 />
-                <span>{String(entry.name ?? key)}</span>
+                <span className="truncate">{String(entry.name ?? key)}</span>
               </span>
-              <strong className="mono">
+              <strong className="mono tabular-nums shrink-0">
                 {Number.isFinite(numVal) ? formatter(numVal, key) : "—"}
               </strong>
             </div>
@@ -208,16 +177,14 @@ function ChartCard({
   children: ReactNode
 }) {
   return (
-    <section className="data-panel">
-      <div className="panel-heading" style={{ minHeight: 54, padding: "12px 18px" }}>
+    <section className="data-panel min-w-0">
+      <div className="panel-heading">
         <div>
-          <h2 style={{ fontSize: 14 }}>{title}</h2>
+          <h2>{title}</h2>
         </div>
-        {subtitle && <span className="mono">{subtitle}</span>}
+        {subtitle && <span className="mono tabular-nums">{subtitle}</span>}
       </div>
-      <div style={{ padding: "14px 12px 10px 4px", height: 260 }}>
-        {children}
-      </div>
+      <div className="chart-body">{children}</div>
     </section>
   )
 }
@@ -233,50 +200,36 @@ function KpiCard({
   label: string
   value: string
   sub: string
-  tone?: "positive" | "accent" | "danger"
+  tone?: "positive" | "warning" | "danger"
 }) {
   const accentColor =
     tone === "danger"
       ? "var(--destructive)"
-      : tone === "accent"
-        ? "#d97706"
+      : tone === "warning"
+        ? "var(--warning)"
         : "var(--primary)"
   return (
-    <div
-      className="data-panel"
-      style={{
-        padding: "16px 18px",
-        display: "flex",
-        flexDirection: "column",
-        gap: 6,
-      }}
-    >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          color: "var(--muted-foreground)",
-          fontSize: 12,
-        }}
-      >
+    <div className="kpi-card">
+      <div className="kpi-card-head">
         <span>{label}</span>
-        <span style={{ color: accentColor }}>{icon}</span>
+        <span className="shrink-0" style={{ color: accentColor }}>
+          {icon}
+        </span>
       </div>
       <div
-        className="mono"
+        className="kpi-card-value mono"
         style={{
-          fontSize: 22,
-          fontWeight: 650,
-          letterSpacing: "-0.4px",
-          color: tone === "danger" ? "var(--destructive)" : "var(--foreground)",
+          color:
+            tone === "danger"
+              ? "var(--destructive)"
+              : tone === "warning"
+                ? "var(--warning)"
+                : "var(--foreground)",
         }}
       >
         {value}
       </div>
-      <div className="muted" style={{ fontSize: 11, lineHeight: 1.5 }}>
-        {sub}
-      </div>
+      <div className="kpi-card-sub">{sub}</div>
     </div>
   )
 }
@@ -299,25 +252,11 @@ export function MetricsPage() {
   })
 
   const headerActions = (
-    <div
-      style={{
-        display: "flex",
-        flexWrap: "wrap",
-        alignItems: "center",
-        gap: 8,
-      }}
-    >
+    <div className="flex flex-wrap items-center gap-2">
       <div
         role="group"
         aria-label="时间范围"
-        style={{
-          display: "inline-flex",
-          border: "1px solid var(--border)",
-          borderRadius: 8,
-          background: "var(--card)",
-          padding: 3,
-          gap: 2,
-        }}
+        className="segmented-tabs"
       >
         {RANGE_OPTIONS.map((opt) => (
           <Button
@@ -326,7 +265,7 @@ export function MetricsPage() {
             size="sm"
             variant={range === opt.value ? "default" : "ghost"}
             onClick={() => setRange(opt.value)}
-            style={{ height: 28, padding: "0 10px", fontSize: 12 }}
+            className="h-7 px-2.5 text-xs"
           >
             {opt.label}
           </Button>
@@ -407,32 +346,31 @@ export function MetricsPage() {
   )
 
   const cpuTone =
-    p.cpuTotal >= 90 ? "danger" : p.cpuTotal >= 75 ? "accent" : "positive"
+    p.cpuTotal >= 90 ? "danger" : p.cpuTotal >= 75 ? "warning" : "positive"
   const memTone =
     p.memUsedPercent >= 90
       ? "danger"
       : p.memUsedPercent >= 80
-        ? "accent"
+        ? "warning"
         : "positive"
   const diskTone =
     latest.storage.diskUsedPercent >= 90
       ? "danger"
       : latest.storage.diskUsedPercent >= 80
-        ? "accent"
+        ? "warning"
         : "positive"
   const sseTone =
-    p.sseRatio >= 0.9 ? "danger" : p.sseRatio >= 0.75 ? "accent" : "positive"
+    p.sseRatio >= 0.9 ? "danger" : p.sseRatio >= 0.75 ? "warning" : "positive"
   const httpTone =
     latest.caddyWindow5m.status5xx > 0
       ? "danger"
       : latest.caddyWindow5m.status429 > 5
-        ? "accent"
+        ? "warning"
         : "positive"
-
   const tickFormatter = (value: number) => formatAxisTime(value, range)
 
   return (
-    <div style={{ display: "grid", gap: 22 }}>
+    <div className="metrics-stack">
       <PageHeading
         title="资源监控"
         description="全维度采集宿主机 CPU、内存、磁盘 I/O、网络、核心服务进程与业务延迟（1 分钟采集，24h 原始精度 / 7d 峰值聚合）。"
@@ -440,59 +378,30 @@ export function MetricsPage() {
       />
 
       {/* 宿主机概况与健康状态条 */}
-      <section
-        className="data-panel"
-        style={{
-          padding: "14px 20px",
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 14,
-        }}
-      >
-        <div
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            gap: 14,
-            fontSize: 12,
-          }}
-        >
-          <span
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 6,
-              fontWeight: 600,
-              fontSize: 13,
-            }}
-          >
-            <Server size={15} />
+      <section className="data-panel flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3.5 gap-y-2 text-xs">
+          <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
+            <Server size={15} className="shrink-0 text-primary" />
             {host?.hostname ?? "未知主机"}
           </span>
           {levelBadge(latest.level)}
           {host && (
             <>
               <span className="muted">内核 {host.kernel}</span>
-              <span className="muted">{host.cpuCores} vCPU</span>
-              <span className="muted">
+              <span className="muted tabular-nums">{host.cpuCores} vCPU</span>
+              <span className="muted tabular-nums">
                 内存 {formatBytes(host.memTotalBytes)}
               </span>
-              <span className="muted">
+              <span className="muted tabular-nums">
                 磁盘 {formatBytes(host.diskTotalBytes)} ({host.diskPath})
               </span>
-              <span className="muted">
+              <span className="muted tabular-nums">
                 运行时间 {formatUptime(host.uptimeSeconds)}
               </span>
             </>
           )}
         </div>
-        <div
-          className="muted mono"
-          style={{ display: "flex", flexWrap: "wrap", gap: 14, fontSize: 11 }}
-        >
+        <div className="muted mono flex flex-wrap gap-x-3.5 gap-y-1 text-[11px] tabular-nums">
           <span>最近采集：{dateTime(data.updatedAt)}</span>
           <span>当前窗口：{points.length} 个采样点</span>
         </div>
@@ -501,33 +410,21 @@ export function MetricsPage() {
       {/* 当前活动告警条 */}
       {latest.alerts.length > 0 && (
         <section
-          className="data-panel"
-          style={{
-            borderColor: "var(--destructive)",
-            padding: "14px 18px",
-            display: "grid",
-            gap: 8,
-          }}
+          className="error-banner m-0 grid gap-2"
           role="alert"
         >
-          <strong style={{ fontSize: 13, color: "var(--destructive)" }}>
+          <strong className="text-[13px]">
             当前存在 {latest.alerts.length} 条活动告警
           </strong>
           {latest.alerts.map((alert, idx) => (
             <div
               key={`${alert.code}-${idx}`}
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                alignItems: "center",
-                gap: 8,
-                fontSize: 12,
-              }}
+              className="flex flex-wrap items-center gap-2 text-xs text-foreground"
             >
-              <Badge tone={alert.level === "crit" ? "danger" : "accent"}>
+              <Badge tone={alert.level === "crit" ? "danger" : "warning"}>
                 {alert.level.toUpperCase()}
               </Badge>
-              <code className="mono">{alert.code}</code>
+              <code className="inline-code">{alert.code}</code>
               <span>{alert.message}</span>
             </div>
           ))}
@@ -535,13 +432,7 @@ export function MetricsPage() {
       )}
 
       {/* 顶部 6 项核心 KPI */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-          gap: 14,
-        }}
-      >
+      <div className="metrics-kpi-grid">
         <KpiCard
           icon={<Cpu size={16} />}
           label="CPU 总占比"
@@ -587,13 +478,7 @@ export function MetricsPage() {
       </div>
 
       {/* 12 组全维度 Recharts 交互图表（桌面端双列，窄屏单列） */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(min(460px, 100%), 1fr))",
-          gap: 16,
-        }}
-      >
+      <div className="metrics-chart-grid">
         {/* 1. CPU 明细堆叠面积图 */}
         <ChartCard
           title="CPU 使用率明细"
@@ -1401,7 +1286,7 @@ export function MetricsPage() {
       </div>
 
       {/* 核心 systemd 服务进程实时明细表 */}
-      <section className="data-panel">
+      <section className="data-panel min-w-0">
         <div className="panel-heading">
           <div>
             <h2>核心服务进程状态</h2>
@@ -1414,17 +1299,17 @@ export function MetricsPage() {
               <tr>
                 <th>服务单元</th>
                 <th>运行状态</th>
-                <th>PID</th>
-                <th>CPU 占比</th>
-                <th>内存 RSS</th>
-                <th>线程数</th>
-                <th style={{ textAlign: "right" }}>打开句柄 (FD)</th>
+                <th className="col-num">PID</th>
+                <th className="col-num">CPU 占比</th>
+                <th className="col-num">内存 RSS</th>
+                <th className="col-num">线程数</th>
+                <th className="col-num">打开句柄 (FD)</th>
               </tr>
             </thead>
             <tbody>
               {servicesList.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="muted" style={{ textAlign: "center" }}>
+                  <td colSpan={7} className="muted text-center">
                     暂无服务进程数据
                   </td>
                 </tr>
@@ -1432,12 +1317,10 @@ export function MetricsPage() {
                 servicesList.map(([unit, info]) => (
                   <tr key={unit}>
                     <td>
-                      <div style={{ fontWeight: 500 }}>
+                      <div className="font-medium">
                         {SERVICE_LABELS[unit] ?? unit}
                       </div>
-                      <div className="mono muted" style={{ fontSize: 11 }}>
-                        {unit}
-                      </div>
+                      <div className="mono muted text-[11px]">{unit}</div>
                     </td>
                     <td>
                       <Badge
@@ -1448,13 +1331,17 @@ export function MetricsPage() {
                         {info.activeState}
                       </Badge>
                     </td>
-                    <td className="mono">
+                    <td className="mono col-num">
                       {info.mainPid > 0 ? info.mainPid : "—"}
                     </td>
-                    <td className="mono">{info.cpuPercent.toFixed(2)}%</td>
-                    <td className="mono">{formatBytes(info.rssBytes, 1)}</td>
-                    <td className="mono">{info.threads ?? "—"}</td>
-                    <td className="mono">{info.fdCount ?? "—"}</td>
+                    <td className="mono col-num">
+                      {info.cpuPercent.toFixed(2)}%
+                    </td>
+                    <td className="mono col-num">
+                      {formatBytes(info.rssBytes, 1)}
+                    </td>
+                    <td className="mono col-num">{info.threads ?? "—"}</td>
+                    <td className="mono col-num">{info.fdCount ?? "—"}</td>
                   </tr>
                 ))
               )}

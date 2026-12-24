@@ -193,7 +193,7 @@ function AccountWallet() {
         <h2>查询账号钱包</h2>
       </div>
       <form className="filter-form filter-row" onSubmit={lookup}>
-        <Field label="账号 ID">
+        <Field label="账号 ID" className="field-wide">
           <input name="userId" autoComplete="off" required maxLength={128} />
         </Field>
         <Button type="submit">查询钱包</Button>
@@ -207,14 +207,16 @@ function AccountWallet() {
       )}
       {data && wallet && (
         <>
-          <div className="space-y-3 p-5">
-            <h3 className="text-sm font-medium break-all">
-              查询结果 · {userId}
-            </h3>
-            <Badge tone={wallet.eligible ? "positive" : "neutral"}>
-              {wallet.eligible ? "有效 Pro+" : "无有效 Pro+"}
-            </Badge>
-            <dl className="form-grid">
+          <div className="space-y-4 p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold break-all">
+                查询结果 · {userId}
+              </h3>
+              <Badge tone={wallet.eligible ? "positive" : "neutral"}>
+                {wallet.eligible ? "有效 Pro+" : "无有效 Pro+"}
+              </Badge>
+            </div>
+            <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               {(
                 [
                   ["本期赠点余额", wallet.giftUnits],
@@ -223,16 +225,19 @@ function AccountWallet() {
                   ["已预留购买点", wallet.reservedPurchasedUnits],
                 ] as const
               ).map(([label, value]) => (
-                <div key={label}>
+                <div
+                  key={label}
+                  className="rounded-lg border bg-muted/40 p-3.5"
+                >
                   <dt className="text-xs text-muted-foreground">{label}</dt>
-                  <dd className="tabular-nums">
+                  <dd className="mt-1.5 text-lg font-semibold tabular-nums">
                     {formatPoints(value, wallet.unitScale)} 点
                   </dd>
                 </div>
               ))}
             </dl>
             {wallet.period && (
-              <p className="text-sm text-muted-foreground">
+              <p className="text-xs text-muted-foreground tabular-nums">
                 月赠点周期：{dateTime(wallet.period.startsAt)} 至{" "}
                 {dateTime(wallet.period.endsAt)} · 发放{" "}
                 {formatPoints(wallet.period.grantedUnits, wallet.unitScale)} 点
@@ -258,23 +263,27 @@ function AccountWallet() {
                   <tr>
                     <th>时间</th>
                     <th>类型</th>
-                    <th>赠点变动</th>
-                    <th>购买点变动</th>
+                    <th className="col-num">赠点变动</th>
+                    <th className="col-num">购买点变动</th>
                     <th>流水 ID</th>
                   </tr>
                 </thead>
                 <tbody>
                   {data.ledger.map((row) => (
                     <tr key={row.id}>
-                      <td>{dateTime(row.createdAt)}</td>
+                      <td className="tabular-nums">
+                        {dateTime(row.createdAt)}
+                      </td>
                       <td>
                         {row.entryType} · {row.category}
                       </td>
-                      <td>{formatPoints(row.giftDelta, wallet.unitScale)}</td>
-                      <td>
+                      <td className="col-num tabular-nums">
+                        {formatPoints(row.giftDelta, wallet.unitScale)}
+                      </td>
+                      <td className="col-num tabular-nums">
                         {formatPoints(row.purchasedDelta, wallet.unitScale)}
                       </td>
-                      <td className="mono">{row.id}</td>
+                      <td className="mono wrap-anywhere">{row.id}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -295,7 +304,7 @@ function AccountWallet() {
               className="filter-row mt-3"
               onSubmit={reviewReversal}
             >
-              <Field label="原人工发放流水 ID">
+              <Field label="原人工发放流水 ID" className="field-wide">
                 <input
                   name="grantId"
                   autoComplete="off"
@@ -421,15 +430,18 @@ function PurchaseCodes() {
     <section className="data-panel">
       <div className="panel-heading flex-wrap">
         <h2>AI 点数兑换码</h2>
-        <div>
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
+            size="sm"
             disabled={codes.isFetching}
             onClick={() => void codes.refetch()}
           >
             刷新点数码
           </Button>
-          <Button onClick={() => setIssuing(true)}>发行点数码</Button>
+          <Button size="sm" onClick={() => setIssuing(true)}>
+            发行点数码
+          </Button>
         </div>
       </div>
       <QueryState
@@ -444,31 +456,42 @@ function PurchaseCodes() {
             <thead>
               <tr>
                 <th>尾号</th>
-                <th>购买点数</th>
+                <th className="col-num">购买点数</th>
                 <th>状态</th>
                 <th>发行时间</th>
                 <th>有效期至</th>
-                <th>操作</th>
+                <th className="col-actions">操作</th>
               </tr>
             </thead>
             <tbody>
               {codes.data.map((row) => (
                 <tr key={row.id}>
                   <td className="mono">•••• {row.suffix}</td>
-                  <td>{formatPoints(row.units, 500)}</td>
+                  <td className="col-num tabular-nums">
+                    {formatPoints(row.units, 500)}
+                  </td>
                   <td>
                     <Badge
-                      tone={row.status === "active" ? "positive" : "neutral"}
+                      tone={
+                        row.status === "active"
+                          ? "positive"
+                          : row.status === "disabled"
+                            ? "danger"
+                            : "neutral"
+                      }
                     >
                       {codeStatuses[row.status]}
                     </Badge>
                   </td>
-                  <td>{dateTime(row.createdAt)}</td>
-                  <td>{row.expiresAt ? dateTime(row.expiresAt) : "不限"}</td>
-                  <td>
+                  <td className="tabular-nums">{dateTime(row.createdAt)}</td>
+                  <td className="tabular-nums">
+                    {row.expiresAt ? dateTime(row.expiresAt) : "不限"}
+                  </td>
+                  <td className="col-actions">
                     {row.status === "active" && (
                       <Button
                         variant="outline"
+                        size="sm"
                         aria-label={`停用尾号 ${row.suffix} 的点数码`}
                         onClick={() =>
                           setAction({
@@ -518,7 +541,9 @@ function PurchaseCodes() {
           description="原文仅显示这一次。请保存到安全位置，关闭后无法再次查看。"
           onClose={() => setCreated("")}
         >
-          <code className="block p-4 break-all select-all">{created}</code>
+          <div className="generated-codes">
+            <code>{created}</code>
+          </div>
           <div className="modal-footer">
             <Button onClick={() => setCreated("")}>已保存，关闭</Button>
           </div>

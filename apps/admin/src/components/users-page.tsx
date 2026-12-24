@@ -70,7 +70,7 @@ export function UsersPage({ profile }: { profile: AdminProfile }) {
           }}
         >
           <div className="filter-row">
-            <Field label="搜索用户">
+            <Field label="搜索用户" className="field-wide">
               <div className="search-field">
                 <Search size={16} />
                 <input
@@ -143,7 +143,7 @@ export function UsersPage({ profile }: { profile: AdminProfile }) {
                   <th>角色</th>
                   <th>账号状态</th>
                   <th>邮箱验证</th>
-                  <th>
+                  <th className="col-actions">
                     <span className="sr-only">操作</span>
                   </th>
                 </tr>
@@ -153,8 +153,8 @@ export function UsersPage({ profile }: { profile: AdminProfile }) {
                   <tr key={user.id}>
                     <td>
                       <div className="user-cell">
-                        <span className="avatar">
-                          {user.email[0].toUpperCase()}
+                        <span className="avatar" aria-hidden="true">
+                          {(user.email?.[0] ?? "?").toUpperCase()}
                         </span>
                         <div>
                           <strong>{user.email}</strong>
@@ -177,14 +177,15 @@ export function UsersPage({ profile }: { profile: AdminProfile }) {
                         {user.emailVerified ? "已验证" : "未验证"}
                       </span>
                     </td>
-                    <td>
+                    <td className="col-actions">
                       <Button
                         variant="ghost"
+                        size="sm"
                         onClick={() => setSelected(user)}
                         aria-label={`查看 ${user.email}`}
                       >
                         查看
-                        <ArrowUpRight size={15} />
+                        <ArrowUpRight size={15} aria-hidden="true" />
                       </Button>
                     </td>
                   </tr>

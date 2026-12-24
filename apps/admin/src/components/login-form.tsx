@@ -52,11 +52,8 @@ export function LoginForm({ notice }: { notice?: string }) {
   }
 
   return (
-    <section
-      className="mx-auto w-full max-w-sm py-12 sm:py-20"
-      aria-labelledby="login-title"
-    >
-      <div className="mb-8 space-y-3">
+    <section className="w-full" aria-labelledby="login-title">
+      <div className="mb-7 space-y-2">
         <h1 id="login-title" className="text-2xl font-semibold tracking-tight">
           登录管理后台
         </h1>
@@ -65,12 +62,12 @@ export function LoginForm({ notice }: { notice?: string }) {
         </p>
       </div>
       {notice && (
-        <p role="status" className="mb-6 text-sm text-muted-foreground">
+        <p role="status" className="mb-5 text-sm text-muted-foreground">
           {notice}
         </p>
       )}
       <form onSubmit={submit} aria-busy={busy}>
-        <fieldset disabled={busy} className="space-y-5">
+        <fieldset disabled={busy} className="space-y-4">
           <div className="space-y-2">
             <Label htmlFor="email">邮箱</Label>
             <Input
@@ -116,14 +113,11 @@ export function LoginForm({ notice }: { notice?: string }) {
             </div>
           </div>
           {error && (
-            <p
-              role="alert"
-              className="text-sm leading-relaxed text-destructive"
-            >
+            <p role="alert" className="error-message">
               {error}
             </p>
           )}
-          <Button type="submit" className="h-11 w-full">
+          <Button type="submit" className="mt-1 h-11 w-full">
             {busy ? "正在登录…" : "登录"}
           </Button>
         </fieldset>

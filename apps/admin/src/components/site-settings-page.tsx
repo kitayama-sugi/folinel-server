@@ -73,13 +73,13 @@ export function SiteSettingsPage() {
         description="下载和定价一起发布。请使用公开的 HTTPS 链接或以 / 开头的站内路径。"
         action={<Badge>修订 {revision}</Badge>}
       />
-      <div className="mb-5 flex gap-2">
+      <div className="mb-5 flex flex-wrap gap-2">
         <Button
           variant={pricing ? "outline" : "default"}
           aria-pressed={!pricing}
           onClick={() => setPricing(false)}
         >
-          <Download />
+          <Download aria-hidden="true" />
           客户端下载
         </Button>
         <Button
@@ -87,7 +87,7 @@ export function SiteSettingsPage() {
           aria-pressed={pricing}
           onClick={() => setPricing(true)}
         >
-          <Tags />
+          <Tags aria-hidden="true" />
           定价与支付
         </Button>
       </div>
@@ -112,8 +112,8 @@ export function SiteSettingsPage() {
             <PricingFields pricing={data.pricing} />
           </div>
         </fieldset>
-        <div className="sticky bottom-0 z-10 mt-5 flex flex-wrap items-center justify-end gap-3 border-t bg-background py-4">
-          <span role="status" className="mr-auto text-xs text-muted-foreground">
+        <div className="sticky-action-bar">
+          <span role="status" className="sticky-action-status">
             {result.error
               ? "读取最新配置失败，请刷新重试"
               : dirty
@@ -242,7 +242,7 @@ function ReleaseFields({ releases }: Pick<SiteSettings, "releases">) {
         icon={<Package size={18} />}
         hint="发布时间仅作记录，确认后立即生效"
       >
-        <div className="grid gap-4 p-5 lg:grid-cols-[1fr_1.4fr_2fr]">
+        <div className="grid gap-4 p-4 sm:p-5 lg:grid-cols-[1fr_1.4fr_2fr]">
           <Field label="版本号">
             <input
               name="version"
@@ -278,7 +278,7 @@ function ReleaseFields({ releases }: Pick<SiteSettings, "releases">) {
             return (
               <div
                 key={key}
-                className="grid items-center gap-3 p-5 lg:grid-cols-[11rem_1fr]"
+                className="grid items-center gap-3 p-4 sm:p-5 lg:grid-cols-[11rem_1fr]"
               >
                 <h3 className="font-medium">{title}</h3>
                 <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_7rem]">
@@ -362,7 +362,7 @@ function PricingFields({ pricing }: Pick<SiteSettings, "pricing">) {
         icon={<Layers size={18} />}
         hint="价格留空沿用官网文案。关闭早鸟标记后，售价和原价需单独调整。"
       >
-        <div className="grid gap-4 p-5 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-4 p-4 sm:grid-cols-2 sm:p-5 xl:grid-cols-4">
           <Field label="Free 价格">
             <input
               name="free.price"
@@ -423,7 +423,7 @@ function PricingFields({ pricing }: Pick<SiteSettings, "pricing">) {
           {packs.map(([key, title, price, points, unit]) => {
             const pack = pricing.packs?.[key]
             return (
-              <div key={key} className="grid grid-cols-2 gap-4 p-5">
+              <div key={key} className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 sm:p-5">
                 <h3 className="col-span-full font-semibold">{title}</h3>
                 <Field label="售价">
                   <input

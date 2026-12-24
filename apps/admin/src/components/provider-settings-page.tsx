@@ -172,14 +172,15 @@ export function ProviderSettingsPage({ ai }: { ai: boolean }) {
               <Button
                 type="button"
                 variant="outline"
+                size="sm"
                 disabled={!!edited}
                 onClick={() => void query.refetch()}
               >
-                <RefreshCw />
+                <RefreshCw aria-hidden="true" />
                 刷新状态
               </Button>
             </div>
-            <div className="form-grid items-center p-5">
+            <div className="form-grid items-end p-4 sm:p-5">
               {settings ? (
                 <>
                   <Field label="统一模型">
@@ -192,7 +193,7 @@ export function ProviderSettingsPage({ ai }: { ai: boolean }) {
                       placeholder="填写不含命名空间的模型名"
                     />
                   </Field>
-                  <label className="flex items-center gap-2 text-sm">
+                  <label className="flex min-h-9 items-center gap-2 text-sm font-medium">
                     <input
                       name="active"
                       type="checkbox"
@@ -230,12 +231,12 @@ export function ProviderSettingsPage({ ai }: { ai: boolean }) {
                       defaultValue={settings.concurrency}
                     />
                   </Field>
-                  <p className="text-xs leading-6 text-muted-foreground">
+                  <p className="full-width text-xs leading-6 text-muted-foreground">
                     每 500 个非空白 Unicode 码点折合 1 点。首字前可按顺序切换站点，输出后中断不再切换。
                   </p>
                 </>
               ) : (
-                <p className="text-xs leading-6 text-muted-foreground">
+                <p className="full-width text-xs leading-6 text-muted-foreground">
                   每 500 个非空白 Unicode 码点折合 1 点。按列表顺序调用启用的站点；失败释放预留。
                 </p>
               )}
@@ -299,7 +300,7 @@ export function ProviderSettingsPage({ ai }: { ai: boolean }) {
                       </Badge>
                     ) : (
                       cooling && (
-                        <Badge tone="danger">
+                        <Badge tone="warning">
                           暂停至 {dateTime(row.cooldownUntil)}
                         </Badge>
                       )
@@ -309,6 +310,7 @@ export function ProviderSettingsPage({ ai }: { ai: boolean }) {
                     <Button
                       type="button"
                       variant="outline"
+                      size="sm"
                       disabled={!!edited || !saved}
                       onClick={() => void check(row)}
                     >
@@ -317,35 +319,35 @@ export function ProviderSettingsPage({ ai }: { ai: boolean }) {
                     <Button
                       type="button"
                       variant="ghost"
-                      size="icon"
+                      size="icon-sm"
                       aria-label={`上移站点 ${i + 1}`}
                       disabled={!i}
                       onClick={() => move(i, -1)}
                     >
-                      <ArrowUp />
+                      <ArrowUp aria-hidden="true" />
                     </Button>
                     <Button
                       type="button"
                       variant="ghost"
-                      size="icon"
+                      size="icon-sm"
                       aria-label={`下移站点 ${i + 1}`}
                       disabled={i === rows.length - 1}
                       onClick={() => move(i, 1)}
                     >
-                      <ArrowDown />
+                      <ArrowDown aria-hidden="true" />
                     </Button>
                     <Button
                       type="button"
                       variant="ghost"
-                      size="icon"
+                      size="icon-sm"
                       aria-label={`删除站点 ${i + 1}`}
                       onClick={() => edit(rows.filter((r) => r.id !== row.id))}
                     >
-                      <Trash2 />
+                      <Trash2 aria-hidden="true" />
                     </Button>
                   </div>
                 </div>
-                <div className="form-grid p-5">
+                <div className="form-grid p-4 sm:p-5">
                   <Field label="站点名称">
                     <input
                       required
@@ -414,7 +416,7 @@ export function ProviderSettingsPage({ ai }: { ai: boolean }) {
                       }
                     />
                   </Field>
-                  <p className="self-center text-xs leading-6 text-muted-foreground">
+                  <p className="full-width text-xs leading-6 text-muted-foreground">
                     {ai && "模型标识可带供应商前缀，留空使用统一模型。"}
                     地址变更后需要重新填写密钥。保存后可用固定文本测试连接，测试可能产生上游费用。
                   </p>
@@ -423,8 +425,8 @@ export function ProviderSettingsPage({ ai }: { ai: boolean }) {
             )
           })}
         </fieldset>
-        <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-3 border-t bg-background py-4">
-          <span role="status" className="mr-auto text-xs text-muted-foreground">
+        <div className="sticky-action-bar">
+          <span role="status" className="sticky-action-status">
             {query.error
               ? "配置读取失败，请刷新。"
               : notice || (edited ? "有未保存的修改" : "已加载当前配置")}

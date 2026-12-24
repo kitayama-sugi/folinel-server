@@ -463,6 +463,7 @@ test("AI 用量：切换月份、核对站点账单、显示每千点成本", as
   await expect(amount).toHaveValue("2.50")
   await amount.fill("1.25")
   await save.click()
+  await expect(bill).toBeHidden()
   await expect(page.getByText("¥2.50", { exact: true })).toBeVisible()
   await modify.click()
   await amount.fill("0")
@@ -1009,5 +1010,180 @@ test("会员详情展示当前档位和Pro／Pro+各自期限，不展示设备�
   await expect(page.getByLabel("会员天数")).toBeVisible()
   await expect(page.getByLabel("首次一次赠点")).toHaveCount(0)
   await page.getByRole("button", { name: "取消", exact: true }).click()
+  await logout(page)
+})
+
+test("移动端抽屉导航、桌面/窄屏切换与全页面零横向溢出", async ({ page }) => {
+  // 登录页窄屏无横向溢出
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto("/")
+  await expect(page.getByRole("heading", { name: "登录管理后台" })).toBeVisible()
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
+  ).toBe(true)
+
+  // 桌面端登录并检查桌面壳层可见性
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await login(page)
+  await expect(page.locator(".sidebar")).toBeVisible()
+  await expect(page.locator(".mobile-menu-trigger")).toBeHidden()
+  await expect(page.locator(".mobile-signout")).toBeHidden()
+
+  // 模拟完整监控图表数据，验证 12 组 Recharts 图表在移动端不溢出
+  const nowSec = Math.floor(Date.now() / 1000)
+  const samplePoint = (offsetMin: number) => ({
+    ts: nowSec - offsetMin * 60,
+    cpuTotal: 28.4,
+    cpuUser: 18.2,
+    cpuSystem: 6.1,
+    cpuIowait: 3.4,
+    cpuSteal: 0.7,
+    load1: 0.62,
+    load5: 0.55,
+    load15: 0.48,
+    memUsedBytes: 1_800_000_000,
+    memCachedBytes: 720_000_000,
+    memUsedPercent: 45.2,
+    swapUsedBytes: 16_000_000,
+    diskReadBps: 120_000,
+    diskWriteBps: 450_000,
+    diskReadIops: 12.4,
+    diskWriteIops: 34.8,
+    netRxBps: 88_000,
+    netTxBps: 142_000,
+    tcpEstablished: 42,
+    tcpTimeWait: 11,
+    tcpCloseWait: 0,
+    tcpListen: 8,
+    apiRssBytes: 190_000_000,
+    apiCpuPercent: 4.5,
+    apiFdCount: 96,
+    crdtRssBytes: 110_000_000,
+    crdtCpuPercent: 2.1,
+    crdtFdCount: 64,
+    caddyRssBytes: 62_000_000,
+    caddyCpuPercent: 1.3,
+    caddyFdCount: 48,
+    sysFdAllocated: 1820,
+    sysFdMax: 65536,
+    sseActive: 18,
+    sseMaxGlobal: 3500,
+    sseRatio: 18 / 3500,
+    dbWriteCount: 240,
+    dbWriteSlowCount: 0,
+    dbWriteP95Ms: 4.2,
+    dbWriteMaxMs: 11.8,
+    libraryDbBytes: 42_000_000,
+    libraryWalBytes: 1_200_000,
+    accountDbBytes: 8_400_000,
+    accountWalBytes: 320_000,
+    http1mTotal: 125,
+    http1m429: 0,
+    http1m5xx: 0,
+    http1m502: 0,
+  })
+  await page.route("**/ops/metrics*", (route) =>
+    route.fulfill({
+      json: {
+        data: {
+          available: true,
+          range: "1h",
+          updatedAt: new Date().toISOString(),
+          host: {
+            hostname: "folinel-prod-01",
+            kernel: "6.8.0-generic",
+            cpuCores: 4,
+            memTotalBytes: 4_000_000_000,
+            diskTotalBytes: 80_000_000_000,
+            diskPath: "/",
+            uptimeSeconds: 864000,
+          },
+          latest: {
+            level: "ok",
+            alerts: [],
+            point: samplePoint(0),
+            storage: {
+              diskUsedPercent: 36.5,
+              diskUsedBytes: 29_200_000_000,
+              diskFreeBytes: 50_800_000_000,
+              inodeUsedPercent: 8.2,
+            },
+            caddyWindow5m: { total: 640, status429: 0, status5xx: 0 },
+            services: {
+              "lateron.service": {
+                activeState: "active",
+                mainPid: 1201,
+                cpuPercent: 4.5,
+                rssBytes: 190_000_000,
+                threads: 12,
+                fdCount: 96,
+              },
+            },
+          },
+          points: [samplePoint(10), samplePoint(5), samplePoint(0)],
+        },
+      },
+    })
+  )
+
+  // 切换至 390px 手机端验证抽屉开关与自动收起
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.locator(".sidebar")).toBeHidden()
+  await expect(page.locator(".mobile-menu-trigger")).toBeVisible()
+  await expect(page.locator(".mobile-signout")).toBeVisible()
+
+  await page.getByRole("button", { name: "打开导航菜单", exact: true }).click()
+  const drawer = page.getByRole("dialog")
+  await expect(drawer).toBeVisible()
+  await drawer.getByRole("link", { name: "资源监控", exact: true }).click()
+  await expect(drawer).toBeHidden()
+  await expect(page.getByRole("heading", { name: "资源监控" })).toBeVisible()
+
+  // 抽屉打开时恢复桌面视口应自动收起
+  await page.getByRole("button", { name: "打开导航菜单", exact: true }).click()
+  await expect(drawer).toBeVisible()
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await expect(drawer).toBeHidden()
+
+  // 逐页校验 390px 移动端与 768px 平板端无横向文档溢出
+  const routes: Array<[string, string]> = [
+    ["#users", "用户管理"],
+    ["#codes", "兑换码"],
+    ["#domains", "邮箱域名"],
+    ["#audit", "操作审计"],
+    ["#ai", "AI 生成服务"],
+    ["#ai-prompts", "AI 任务提示词"],
+    ["#ai-usage", "AI 用量与成本"],
+    ["#ai-wallet", "AI 点数钱包"],
+    ["#vectors", "向量服务"],
+    ["#site", "官网配置"],
+    ["#metrics", "资源监控"],
+    ["#alerts", "运维告警通知"],
+    ["#backups", "异地热备份"],
+  ]
+
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 768, height: 1024 },
+  ]) {
+    await page.setViewportSize(viewport)
+    for (const [hash, heading] of routes) {
+      await page.evaluate((target) => {
+        location.hash = target
+      }, hash)
+      await expect(
+        page.getByRole("heading", { name: heading, level: 1, exact: true })
+      ).toBeVisible()
+      const overflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      }))
+      expect(
+        overflow.scrollWidth,
+        `${hash} at ${viewport.width}px overflowed (${overflow.scrollWidth} > ${overflow.innerWidth})`
+      ).toBeLessThanOrEqual(overflow.innerWidth)
+    }
+  }
+
   await logout(page)
 })

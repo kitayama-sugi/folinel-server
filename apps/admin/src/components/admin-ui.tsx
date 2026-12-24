@@ -14,24 +14,26 @@ export function PageHeading({
 }) {
   return (
     <div className="page-heading">
-      <div>
+      <div className="page-heading-text">
         <div className="eyebrow">FOLINEL / ADMINISTRATION</div>
         <h1>{title}</h1>
         <p>{description}</p>
       </div>
-      {action}
+      {action && <div className="page-heading-action">{action}</div>}
     </div>
   )
 }
 export function Field({
   label,
+  className,
   children,
 }: {
   label: string
+  className?: string
   children: ReactNode
 }) {
   return (
-    <label className="field">
+    <label className={className ? `field ${className}` : "field"}>
       <span>{label}</span>
       {children}
     </label>
@@ -42,7 +44,7 @@ export function Badge({
   tone = "neutral",
 }: {
   children: ReactNode
-  tone?: "neutral" | "positive" | "danger" | "accent"
+  tone?: "neutral" | "positive" | "danger" | "accent" | "warning"
 }) {
   return <span className={`badge badge-${tone}`}>{children}</span>
 }
@@ -96,27 +98,29 @@ export function Pagination({
 }) {
   return (
     <div className="pagination">
-      <span>
+      <span className="tabular-nums">
         共 {total} 条{total > 0 && ` · 第 ${Math.floor(offset / 20) + 1} 页`}
       </span>
       <div>
         <Button
           aria-label="上一页"
           variant="outline"
+          size="sm"
           disabled={offset === 0 || busy}
           onClick={() => onChange(Math.max(0, offset - 20))}
         >
-          <ChevronLeft size={16} />
+          <ChevronLeft size={15} aria-hidden="true" />
           上一页
         </Button>
         <Button
           aria-label="下一页"
           variant="outline"
+          size="sm"
           disabled={offset + 20 >= total || busy}
           onClick={() => onChange(offset + 20)}
         >
           下一页
-          <ChevronRight size={16} />
+          <ChevronRight size={15} aria-hidden="true" />
         </Button>
       </div>
     </div>
@@ -177,7 +181,7 @@ export function Modal({
                 disabled={busy}
                 aria-label="关闭"
               >
-                <X size={18} />
+                <X size={18} aria-hidden="true" />
               </Button>
             </Dialog.Close>
           </div>

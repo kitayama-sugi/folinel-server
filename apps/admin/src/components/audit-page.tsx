@@ -53,14 +53,14 @@ export function AuditPage() {
           }}
         >
           <div className="filter-row">
-            <Field label="操作类型">
+            <Field label="操作类型" className="field-wide">
               <input
                 name="eventType"
                 maxLength={100}
                 placeholder="精确类型，如 user.banned"
               />
             </Field>
-            <Field label="操作者 ID">
+            <Field label="操作者 ID" className="field-wide">
               <input
                 name="actorUserId"
                 maxLength={128}
@@ -102,7 +102,7 @@ export function AuditPage() {
               <tbody>
                 {audit.data.events.map((item) => (
                   <tr key={item.id}>
-                    <td>
+                    <td className="tabular-nums">
                       <details>
                         <summary>{dateTime(item.createdAt)}</summary>
                         <code>{item.createdAt}</code>
@@ -128,20 +128,22 @@ export function AuditPage() {
         )}
         {audit.data && !audit.error && (
           <div className="pagination">
-            <span>
+            <span className="tabular-nums">
               第 {cursors.length + 1} 页 · 本页 {audit.data.events.length} 条
             </span>
             <div>
               <Button
                 variant="outline"
+                size="sm"
                 disabled={!cursors.length || audit.isFetching}
                 onClick={() => setCursors((value) => value.slice(0, -1))}
               >
-                <ChevronLeft size={16} />
+                <ChevronLeft size={15} aria-hidden="true" />
                 上一页
               </Button>
               <Button
                 variant="outline"
+                size="sm"
                 disabled={!audit.data.nextCursor || audit.isFetching}
                 onClick={() => {
                   const cursor = audit.data?.nextCursor
@@ -149,7 +151,7 @@ export function AuditPage() {
                 }}
               >
                 下一页
-                <ChevronRight size={16} />
+                <ChevronRight size={15} aria-hidden="true" />
               </Button>
             </div>
           </div>

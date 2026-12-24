@@ -83,7 +83,7 @@ type ChannelRow = AlertConfigView["channels"][number]
 
 function levelBadge(level: "ok" | "warn" | "crit") {
   if (level === "ok") return <Badge tone="positive">正常</Badge>
-  if (level === "warn") return <Badge tone="accent">警告</Badge>
+  if (level === "warn") return <Badge tone="warning">警告</Badge>
   return <Badge tone="danger">严重</Badge>
 }
 
@@ -306,9 +306,9 @@ export function AlertSettingsPage() {
       />
 
       <section className="data-panel mb-5">
-        <div className="panel-heading flex-wrap">
+        <div className="panel-heading">
           <div>
-            <Activity size={18} />
+            <Activity size={17} />
             <h2>最近主机巡检状态</h2>
             {data.monitorStatus ? (
               levelBadge(data.monitorStatus.level)
@@ -319,80 +319,85 @@ export function AlertSettingsPage() {
           <Button
             type="button"
             variant="outline"
+            size="sm"
             disabled={Boolean(edited) || query.isFetching}
             onClick={() => void query.refetch()}
           >
-            <RefreshCw size={15} />
+            <RefreshCw
+              size={14}
+              className={query.isFetching ? "loading-icon" : undefined}
+            />
             刷新状态
           </Button>
         </div>
-        <div className="p-5 text-sm">
-          {data.monitorStatus ? (
-            <div className="space-y-3">
-              <div className="flex flex-wrap gap-6 text-muted-foreground">
-                <span>
-                  巡检时间：
-                  <strong className="text-foreground">
-                    {formatEpochSec(data.monitorStatus.time)}
-                  </strong>
-                </span>
-                <span>
-                  活跃告警：
-                  <strong className="text-foreground">
-                    {data.monitorStatus.alerts.length} 项
-                  </strong>
-                </span>
-                <span>
-                  服务端 SMTP：
-                  <strong className="text-foreground">
-                    {data.smtpConfigured ? "已配置" : "未配置"}
-                  </strong>
-                </span>
+        {data.monitorStatus ? (
+          <div>
+            <div className="stat-strip">
+              <div className="stat-item">
+                <span className="stat-item-label">巡检时间</span>
+                <strong className="stat-item-value tabular-nums">
+                  {formatEpochSec(data.monitorStatus.time)}
+                </strong>
               </div>
-              {data.monitorStatus.alerts.length > 0 && (
-                <ul className="space-y-1 rounded-md border p-3 text-xs">
-                  {data.monitorStatus.alerts.map((item, idx) => (
-                    <li
-                      key={`${item.code}-${idx}`}
-                      className="flex flex-wrap items-center gap-2"
-                    >
-                      {levelBadge(item.level)}
-                      <code className="mono">{item.code}</code>
-                      <span>{item.message}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {data.monitorStatus.notifications &&
-                data.monitorStatus.notifications.length > 0 && (
-                  <div className="text-xs text-muted-foreground">
-                    最近投递：
-                    {data.monitorStatus.notifications
-                      .map(
-                        (n) =>
-                          `${n.name}(${n.sent ? "已发" : n.error ? `失败:${n.error}` : n.reason || "跳过"})`
-                      )
-                      .join(" · ")}
-                  </div>
-                )}
+              <div className="stat-item">
+                <span className="stat-item-label">活跃告警</span>
+                <strong className="stat-item-value tabular-nums">
+                  {data.monitorStatus.alerts.length} 项
+                </strong>
+              </div>
+              <div className="stat-item">
+                <span className="stat-item-label">服务端 SMTP</span>
+                <strong className="stat-item-value">
+                  {data.smtpConfigured ? "已配置" : "未配置"}
+                </strong>
+              </div>
             </div>
-          ) : (
-            <p className="text-muted-foreground">
-              尚未检测到主机定时巡检脚本（<code>lateron-monitor.timer</code>
-              ）写入状态文件。服务部署并启动定时器后，每 5 分钟会自动刷新一次。
-            </p>
-          )}
-        </div>
+            {(data.monitorStatus.alerts.length > 0 ||
+              (data.monitorStatus.notifications &&
+                data.monitorStatus.notifications.length > 0)) && (
+              <div className="space-y-3 border-t px-4 py-3.5 text-sm sm:px-5">
+                {data.monitorStatus.alerts.length > 0 && (
+                  <ul className="space-y-1.5 rounded-lg border bg-muted/30 p-3 text-xs">
+                    {data.monitorStatus.alerts.map((item, idx) => (
+                      <li
+                        key={`${item.code}-${idx}`}
+                        className="flex flex-wrap items-center gap-2"
+                      >
+                        {levelBadge(item.level)}
+                        <code className="inline-code">{item.code}</code>
+                        <span>{item.message}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {data.monitorStatus.notifications &&
+                  data.monitorStatus.notifications.length > 0 && (
+                    <div className="text-xs leading-relaxed text-muted-foreground">
+                      最近投递：
+                      {data.monitorStatus.notifications
+                        .map(
+                          (n) =>
+                            `${n.name}(${n.sent ? "已发" : n.error ? `失败:${n.error}` : n.reason || "跳过"})`
+                        )
+                        .join(" · ")}
+                    </div>
+                  )}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="p-4 text-sm text-muted-foreground sm:p-5">
+            尚未检测到主机定时巡检脚本（
+            <code className="inline-code">lateron-monitor.timer</code>
+            ）写入状态文件。服务部署并启动定时器后，每 5 分钟会自动刷新一次。
+          </div>
+        )}
       </section>
 
       {notice && (
         <p
           role={noticeTone === "error" ? "alert" : "status"}
-          className={
-            noticeTone === "error"
-              ? "error-message mb-4"
-              : "mb-4 rounded-md border bg-muted/40 px-4 py-3 text-sm"
-          }
+          className={noticeTone === "error" ? "error-banner" : "status-banner"}
         >
           {notice}
         </p>
@@ -413,12 +418,12 @@ export function AlertSettingsPage() {
           <section className="data-panel mb-5">
             <div className="panel-heading">
               <div>
-                <BellRing size={18} />
+                <BellRing size={17} />
                 <h2>全局告警策略</h2>
               </div>
             </div>
-            <div className="form-grid items-center p-5">
-              <label className="flex items-center gap-2 text-sm">
+            <div className="form-grid items-center p-4 sm:p-5">
+              <label className="check-field">
                 <input
                   type="checkbox"
                   name="global-enabled"
@@ -426,7 +431,7 @@ export function AlertSettingsPage() {
                 />
                 启用多平台告警通知
               </label>
-              <label className="flex items-center gap-2 text-sm">
+              <label className="check-field">
                 <input
                   type="checkbox"
                   name="notify-recovery"
@@ -444,17 +449,20 @@ export function AlertSettingsPage() {
                   defaultValue={data.cooldownSeconds}
                 />
               </Field>
-              <p className="text-xs leading-6 text-muted-foreground">
+              <p className="full-width text-xs leading-6 text-muted-foreground">
                 同一异常持续触发时，冷却窗口内不重复刷屏；当告警级别升级或新异常出现时立即推送。
               </p>
             </div>
           </section>
 
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <h2 className="font-semibold">告警渠道 · {rows.length} / 12</h2>
+            <h2 className="text-[15px] font-semibold tabular-nums">
+              告警渠道 · {rows.length} / 12
+            </h2>
             <Button
               type="button"
               variant="outline"
+              size="sm"
               disabled={rows.length >= 12}
               onClick={() =>
                 edit([
@@ -476,7 +484,7 @@ export function AlertSettingsPage() {
                 ])
               }
             >
-              <Plus size={16} />
+              <Plus size={15} />
               添加渠道
             </Button>
           </div>
@@ -497,12 +505,12 @@ export function AlertSettingsPage() {
             )
             return (
               <section className="data-panel mb-4" key={row.id}>
-                <div className="panel-heading flex-wrap">
-                  <div className="flex-wrap">
+                <div className="panel-heading">
+                  <div>
                     <h2>
                       渠道 #{index + 1} · {KIND_LABELS[row.kind]}
                     </h2>
-                    <label className="flex items-center gap-2 text-xs">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
                       <input
                         type="checkbox"
                         name={`${row.id}-enabled`}
@@ -547,7 +555,7 @@ export function AlertSettingsPage() {
                   </div>
                 </div>
 
-                <div className="form-grid p-5">
+                <div className="form-grid p-4 sm:p-5">
                   <Field label="渠道名称">
                     <input
                       name={`${row.id}-name`}
@@ -588,7 +596,10 @@ export function AlertSettingsPage() {
                   </Field>
 
                   {row.kind === "email" ? (
-                    <Field label="收件邮箱（逗号或换行分隔，最多 10 个）">
+                    <Field
+                      className="full-width"
+                      label="收件邮箱（逗号或换行分隔，最多 10 个）"
+                    >
                       <textarea
                         name={`${row.id}-recipients`}
                         required
@@ -712,7 +723,12 @@ export function AlertSettingsPage() {
             )
           })}
 
-          <div className="mt-5 flex flex-wrap items-center justify-end gap-3">
+          <div className="sticky-action-bar">
+            <span className="sticky-action-status">
+              {edited
+                ? `有未保存的更改（当前共 ${rows.length} 个渠道）`
+                : `已同步 · 修订 ${revision}`}
+            </span>
             {edited && (
               <Button
                 type="button"

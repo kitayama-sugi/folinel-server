@@ -47,7 +47,7 @@ function Bill({
 }: {
   target: BillTarget
   close: () => void
-  reload: () => void
+  reload: () => Promise<unknown>
 }) {
   const { endpoint, row } = target
   const [busy, setBusy] = useState(false)
@@ -75,8 +75,8 @@ function Bill({
           costFen: value ? Math.round(Number(value) * 100) : null,
         },
       })
+      await reload()
       close()
-      reload()
     } catch (e) {
       setBusy(false)
       if (
@@ -198,9 +198,9 @@ function Summary({
   return (
     <dl className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       {items.map(([title, value, note]) => (
-        <div className="data-panel p-5" key={title}>
-          <dt className="text-xs text-muted-foreground">{title}</dt>
-          <dd className="my-2 text-2xl font-semibold break-all tabular-nums">
+        <div className="data-panel p-4 sm:p-5" key={title}>
+          <dt className="text-xs font-medium text-muted-foreground">{title}</dt>
+          <dd className="my-2 text-2xl font-semibold tracking-tight break-all tabular-nums">
             {value}
           </dd>
           <dd className="text-xs text-muted-foreground">{note}</dd>
@@ -262,7 +262,7 @@ export function AiUsagePage() {
           </Button>
         }
       />
-      <div className="mb-5 w-48">
+      <div className="mb-5 w-full sm:w-56">
         <Field label="统计月份">
           <input
             type="month"
@@ -308,8 +308,15 @@ export function AiUsagePage() {
                         "输入 / 输出字数",
                         "平均首字 / 总耗时",
                         "每次调用成本",
-                      ].map((text) => (
-                        <th key={text}>{text}</th>
+                      ].map((text, index, list) => (
+                        <th
+                          key={text}
+                          className={
+                            index === list.length - 1 ? "col-num" : undefined
+                          }
+                        >
+                          {text}
+                        </th>
                       ))}
                     </tr>
                   </thead>
@@ -325,9 +332,9 @@ export function AiUsagePage() {
                             {row.providerId.slice(0, 8)}
                           </div>
                         </td>
-                        <td>
+                        <td className="tabular-nums">
                           {row.costFen === null ? (
-                            <Badge>待核账</Badge>
+                            <Badge tone="warning">待核账</Badge>
                           ) : (
                             money(row.costFen)
                           )}
@@ -335,6 +342,7 @@ export function AiUsagePage() {
                         <td>
                           <Button
                             variant="outline"
+                            size="sm"
                             disabled={query.isFetching}
                             onClick={() =>
                               setEditing({ endpoint: "/ai-usage/cost", row })
@@ -343,21 +351,21 @@ export function AiUsagePage() {
                             {row.costFen === null ? "录入账单" : "修改账单"}
                           </Button>
                         </td>
-                        <td>
+                        <td className="tabular-nums">
                           {number(row.calls)} / {number(row.tests)}
                         </td>
-                        <td>
+                        <td className="tabular-nums">
                           {number(row.failed)} / {number(row.cancelled)}
                         </td>
-                        <td>
+                        <td className="tabular-nums">
                           {number(row.inputCharacters)} /{" "}
                           {number(row.outputCharacters)}
                         </td>
-                        <td>
+                        <td className="tabular-nums">
                           {average(row.firstTextMs, row.firstTextCount)} /{" "}
                           {average(row.latencyMs, row.calls)}
                         </td>
-                        <td>
+                        <td className="col-num tabular-nums">
                           {row.costFen === null || row.calls === 0
                             ? "—"
                             : `¥${number(row.costFen / 100 / row.calls)}`}
@@ -397,8 +405,15 @@ export function AiUsagePage() {
                         "输入字数",
                         "平均总耗时",
                         "每次调用成本",
-                      ].map((text) => (
-                        <th key={text}>{text}</th>
+                      ].map((text, index, list) => (
+                        <th
+                          key={text}
+                          className={
+                            index === list.length - 1 ? "col-num" : undefined
+                          }
+                        >
+                          {text}
+                        </th>
                       ))}
                     </tr>
                   </thead>
@@ -414,9 +429,9 @@ export function AiUsagePage() {
                             {row.providerId.slice(0, 8)}
                           </div>
                         </td>
-                        <td>
+                        <td className="tabular-nums">
                           {row.costFen === null ? (
-                            <Badge>待核账</Badge>
+                            <Badge tone="warning">待核账</Badge>
                           ) : (
                             money(row.costFen)
                           )}
@@ -424,6 +439,7 @@ export function AiUsagePage() {
                         <td>
                           <Button
                             variant="outline"
+                            size="sm"
                             disabled={vectorQuery.isFetching}
                             onClick={() =>
                               setEditing({
@@ -435,15 +451,19 @@ export function AiUsagePage() {
                             {row.costFen === null ? "录入账单" : "修改账单"}
                           </Button>
                         </td>
-                        <td>
+                        <td className="tabular-nums">
                           {number(row.calls)} / {number(row.tests)}
                         </td>
-                        <td>
+                        <td className="tabular-nums">
                           {number(row.failed)} / {number(row.cancelled)}
                         </td>
-                        <td>{number(row.inputCharacters)}</td>
-                        <td>{average(row.latencyMs, row.calls)}</td>
-                        <td>
+                        <td className="tabular-nums">
+                          {number(row.inputCharacters)}
+                        </td>
+                        <td className="tabular-nums">
+                          {average(row.latencyMs, row.calls)}
+                        </td>
+                        <td className="col-num tabular-nums">
                           {row.costFen === null || row.calls === 0
                             ? "—"
                             : `¥${number(row.costFen / 100 / row.calls)}`}
@@ -476,27 +496,31 @@ export function AiUsagePage() {
                 <table aria-label="钱包分类用量">
                   <thead>
                     <tr>
-                      {[
-                        "分类",
-                        "请求",
-                        "已结算",
-                        "已释放",
-                        "预留中",
-                        "实际扣点",
-                      ].map((label) => (
-                        <th key={label}>{label}</th>
-                      ))}
+                      <th>分类</th>
+                      <th className="col-num">请求</th>
+                      <th className="col-num">已结算</th>
+                      <th className="col-num">已释放</th>
+                      <th className="col-num">预留中</th>
+                      <th className="col-num">实际扣点</th>
                     </tr>
                   </thead>
                   <tbody>
                     {walletData.categories.map((row) => (
                       <tr key={row.category}>
                         <td>{categories[row.category] ?? row.category}</td>
-                        <td>{number(row.requests)}</td>
-                        <td>{number(row.settled)}</td>
-                        <td>{number(row.released)}</td>
-                        <td>{number(row.reserved)}</td>
-                        <td>
+                        <td className="col-num tabular-nums">
+                          {number(row.requests)}
+                        </td>
+                        <td className="col-num tabular-nums">
+                          {number(row.settled)}
+                        </td>
+                        <td className="col-num tabular-nums">
+                          {number(row.released)}
+                        </td>
+                        <td className="col-num tabular-nums">
+                          {number(row.reserved)}
+                        </td>
+                        <td className="col-num tabular-nums">
                           {number(row.chargedUnits / walletData.unitScale)}
                         </td>
                       </tr>
@@ -520,10 +544,11 @@ export function AiUsagePage() {
         <Bill
           target={editing}
           close={() => setEditing(undefined)}
-          reload={() => {
-            if (editing.endpoint === "/ai-usage/cost") void query.refetch()
-            else void vectorQuery.refetch()
-          }}
+          reload={() =>
+            editing.endpoint === "/ai-usage/cost"
+              ? query.refetch()
+              : vectorQuery.refetch()
+          }
         />
       )}
     </>

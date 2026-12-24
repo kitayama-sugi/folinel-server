@@ -286,85 +286,87 @@ export function BackupSettingsPage() {
       />
 
       <section className="data-panel mb-5">
-        <div className="panel-heading flex-wrap">
+        <div className="panel-heading">
           <div>
-            <HardDriveDownload size={18} />
+            <HardDriveDownload size={17} />
             <h2>运行概览与手动操作</h2>
-            {data.pendingTrigger && <Badge tone="accent">已触发等待执行</Badge>}
+            {data.pendingTrigger && <Badge tone="warning">已触发等待执行</Badge>}
           </div>
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
               variant="outline"
+              size="sm"
               disabled={!data.configured || dirty || testing}
               title={
                 dirty ? "请先保存或撤销当前表单修改" : undefined
               }
               onClick={() => void handleTestConnection()}
             >
-              <PlugZap size={15} />
+              <PlugZap size={14} />
               {testing ? "正在校验…" : "测试存储连接"}
             </Button>
             <Button
               type="button"
+              size="sm"
               disabled={!data.configured || dirty || testing || data.running}
               onClick={() => setConfirmRun(true)}
             >
-              <Play size={15} />
+              <Play size={14} />
               {data.running ? "任务执行中…" : "立即备份一次"}
             </Button>
             <Button
               type="button"
               variant="outline"
+              size="sm"
               disabled={dirty || query.isFetching}
               onClick={() => void query.refetch()}
             >
-              <RefreshCw size={15} />
+              <RefreshCw
+                size={14}
+                className={query.isFetching ? "loading-icon" : undefined}
+              />
               刷新
             </Button>
           </div>
         </div>
-        <div className="flex flex-wrap gap-6 p-5 text-sm text-muted-foreground">
-          <span>
-            存储目标：
-            <strong className="text-foreground">
+        <div className="stat-strip">
+          <div className="stat-item">
+            <span className="stat-item-label">存储目标</span>
+            <strong className="stat-item-value">
               {data.configured
                 ? `${PROVIDER_PRESETS[data.provider].label} · ${data.bucket}`
                 : "尚未配置"}
             </strong>
-          </span>
-          <span>
-            最近成功备份：
-            <strong className="text-foreground">
+          </div>
+          <div className="stat-item">
+            <span className="stat-item-label">最近成功备份</span>
+            <strong className="stat-item-value tabular-nums">
               {lastSuccess
                 ? `${dateTime(lastSuccess.finishedAt)}（${formatBytes(lastSuccess.sizeBytes)}）`
                 : "暂无记录"}
             </strong>
-          </span>
-          <span>
-            备份加密：
-            <strong className="text-foreground">
+          </div>
+          <div className="stat-item">
+            <span className="stat-item-label">备份加密</span>
+            <strong className="stat-item-value">
               {data.encryptionEnabled ? "AES-256-CBC 已启用" : "未加密（仅 gzip）"}
             </strong>
-          </span>
-          <span>
-            保留策略：
-            <strong className="text-foreground">
+          </div>
+          <div className="stat-item">
+            <span className="stat-item-label">保留策略</span>
+            <strong className="stat-item-value tabular-nums">
               每 {data.intervalHours} 小时 · 保留 {data.retentionDays} 天 / 最多{" "}
               {data.retentionMaxCount} 份
             </strong>
-          </span>
+          </div>
         </div>
       </section>
 
       {notice && (
         <p
           role={noticeTone === "error" ? "alert" : "status"}
-          className={
-            noticeTone === "error"
-              ? "error-message mb-4"
-              : "mb-4 rounded-md border bg-muted/40 px-4 py-3 text-sm"
-          }
+          className={noticeTone === "error" ? "error-banner" : "status-banner"}
         >
           {notice}
         </p>
@@ -385,7 +387,7 @@ export function BackupSettingsPage() {
           <section className="data-panel mb-5">
             <div className="panel-heading">
               <div>
-                <CloudUpload size={18} />
+                <CloudUpload size={17} />
                 <h2>S3 兼容对象存储</h2>
               </div>
               {data.secretConfigured && (
@@ -394,7 +396,7 @@ export function BackupSettingsPage() {
                 </Badge>
               )}
             </div>
-            <div className="form-grid p-5">
+            <div className="form-grid p-4 sm:p-5">
               <Field label="存储服务商模板">
                 <select
                   name="provider"
@@ -462,7 +464,7 @@ export function BackupSettingsPage() {
                 />
               </Field>
 
-              <label className="flex items-center gap-2 text-sm">
+              <label className="check-field self-end">
                 <input
                   type="checkbox"
                   name="forcePathStyle"
@@ -509,9 +511,11 @@ export function BackupSettingsPage() {
                 />
               </Field>
 
-              <p className="text-xs leading-6 text-muted-foreground">
+              <p className="full-width text-xs leading-6 text-muted-foreground">
                 {preset.tip} 建议在云厂商控制台为该 Bucket 分配仅限{" "}
-                <code>PutObject / ListBucket / DeleteObject</code>{" "}
+                <code className="inline-code">
+                  PutObject / ListBucket / DeleteObject
+                </code>{" "}
                 的最小权限密钥。
               </p>
             </div>
@@ -520,12 +524,12 @@ export function BackupSettingsPage() {
           <section className="data-panel mb-5">
             <div className="panel-heading">
               <div>
-                <Clock size={18} />
+                <Clock size={17} />
                 <h2>定时计划、保留与归档加密</h2>
               </div>
             </div>
-            <div className="form-grid items-center p-5">
-              <label className="flex items-center gap-2 text-sm">
+            <div className="form-grid items-center p-4 sm:p-5">
+              <label className="check-field">
                 <input
                   type="checkbox"
                   name="enabled"
@@ -567,7 +571,7 @@ export function BackupSettingsPage() {
                 />
               </Field>
 
-              <label className="flex items-center gap-2 text-sm">
+              <label className="check-field">
                 <input
                   type="checkbox"
                   name="encryptionEnabled"
@@ -577,7 +581,7 @@ export function BackupSettingsPage() {
                     setDirty(true)
                   }}
                 />
-                <Lock size={14} />
+                <Lock size={14} className="shrink-0" />
                 启用 OpenSSL AES-256-CBC 归档加密（PBKDF2-SHA256）
               </label>
 
@@ -606,9 +610,10 @@ export function BackupSettingsPage() {
                 )}
               </div>
 
-              <p className="text-xs leading-6 text-muted-foreground">
-                加密归档后缀为 <code>.tar.gz.enc</code>，离线恢复解密命令：
-                <code>
+              <p className="full-width text-xs leading-6 text-muted-foreground">
+                加密归档后缀为 <code className="inline-code">.tar.gz.enc</code>
+                ，离线恢复解密命令：{" "}
+                <code className="inline-code">
                   openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256
                   -in backup.tar.gz.enc -out backup.tar.gz
                 </code>
@@ -616,7 +621,14 @@ export function BackupSettingsPage() {
             </div>
           </section>
 
-          <div className="mb-6 flex flex-wrap items-center justify-end gap-3">
+          <div className="sticky-action-bar mb-5">
+            <span className="sticky-action-status">
+              {dirty
+                ? "有未保存的备份配置修改"
+                : data.configured
+                  ? `已同步 · 修订 ${data.revision}`
+                  : "尚未保存对象存储配置"}
+            </span>
             {dirty && (
               <Button
                 type="button"
@@ -657,22 +669,24 @@ export function BackupSettingsPage() {
                   <th>开始时间</th>
                   <th>触发方式</th>
                   <th>状态</th>
-                  <th>归档大小</th>
-                  <th>耗时</th>
+                  <th className="col-num">归档大小</th>
+                  <th className="col-num">耗时</th>
                   <th>详情</th>
                 </tr>
               </thead>
               <tbody>
                 {data.runs.map((run) => (
                   <tr key={run.id}>
-                    <td>{dateTime(run.startedAt)}</td>
+                    <td className="tabular-nums">{dateTime(run.startedAt)}</td>
                     <td>{run.trigger === "manual" ? "手动" : "定时"}</td>
                     <td>{runStatusBadge(run.status)}</td>
-                    <td className="mono">
+                    <td className="mono col-num">
                       {formatBytes(run.sizeBytes)}
                       {run.encrypted ? " 🔒" : ""}
                     </td>
-                    <td className="mono">{formatDuration(run.durationMs)}</td>
+                    <td className="mono col-num">
+                      {formatDuration(run.durationMs)}
+                    </td>
                     <td>
                       {run.error ? (
                         <span className="text-xs text-destructive">

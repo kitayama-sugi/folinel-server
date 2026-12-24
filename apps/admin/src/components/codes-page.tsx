@@ -81,7 +81,7 @@ export function CodesPage() {
               ))}
             </select>
           </Field>
-          <Field label="批次 ID">
+          <Field label="批次 ID" className="field-wide">
             <input
               name="batchId"
               placeholder="输入完整批次 ID"
@@ -106,7 +106,7 @@ export function CodesPage() {
                   <th>权益</th>
                   <th>状态</th>
                   <th>有效期至</th>
-                  <th>
+                  <th className="col-actions">
                     <span className="sr-only">操作</span>
                   </th>
                 </tr>
@@ -118,22 +118,27 @@ export function CodesPage() {
                     <td>
                       <Badge tone="accent">{planNames[code.plan]}</Badge>
                     </td>
-                    <td>{code.durationDays} 天</td>
+                    <td className="tabular-nums">{code.durationDays} 天</td>
                     <td>
                       <Badge
                         tone={
-                          code.status === "available" ? "positive" : "neutral"
+                          code.status === "available"
+                            ? "positive"
+                            : code.status === "disabled"
+                              ? "danger"
+                              : "neutral"
                         }
                       >
                         {codeStatusNames[code.status]}
                       </Badge>
                     </td>
-                    <td>
+                    <td className="tabular-nums">
                       {code.expiresAt ? dateTime(code.expiresAt) : "不限"}
                     </td>
-                    <td>
+                    <td className="col-actions">
                       <Button
                         variant="ghost"
+                        size="sm"
                         aria-label={`查看尾号 ${code.codeSuffix}`}
                         onClick={() => setSelected(code)}
                       >

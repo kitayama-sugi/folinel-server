@@ -63,7 +63,7 @@ export function DomainsPage() {
                 <tr>
                   <th>域名</th>
                   <th>适用范围</th>
-                  <th>
+                  <th className="col-actions">
                     <span className="sr-only">操作</span>
                   </th>
                 </tr>
@@ -75,9 +75,10 @@ export function DomainsPage() {
                       <strong className="mono">{domain}</strong>
                     </td>
                     <td className="muted">新注册、更换邮箱</td>
-                    <td>
+                    <td className="col-actions">
                       <Button
                         variant="ghost"
+                        size="sm"
                         aria-label={`移除 ${domain}`}
                         onClick={() =>
                           setAction({
@@ -93,7 +94,7 @@ export function DomainsPage() {
                           })
                         }
                       >
-                        <Trash2 size={15} />
+                        <Trash2 size={15} aria-hidden="true" />
                         移除
                       </Button>
                     </td>
